@@ -1,6 +1,6 @@
-"""Tests against a fake transport: nothing reaches priceapi.ru, and sleeps only move a fake clock.
+"""Тесты на подменённом HTTP: к priceapi.ru ничего не уходит, паузы только сдвигают поддельные часы.
 
-Run: python -m unittest discover -s tests   (from the python folder)
+Запуск из папки python: python -m unittest discover -s tests
 """
 
 import json
@@ -21,6 +21,8 @@ PRICE = {
 
 
 class Fake:
+    """Поддельный HTTP: очередь ответов (код 0 — сетевой сбой), записанные запросы, поддельные часы."""
+
     def __init__(self):
         self.answers = []
         self.requests = []
@@ -49,10 +51,13 @@ class Fake:
 
 
 class ClientTests(unittest.TestCase):
+    """Поведение клиента на поддельных ответах API."""
+
     def setUp(self):
         self.fake = Fake()
 
     def test_price_waits_for_pending_and_repeats_the_same_request(self):
+        """Цена: ждёт pending и повторяет тот же запрос."""
         self.fake.add(202, {"url": URL, "status": "pending", "retry_after": 7}, 7)
         self.fake.add(202, {"url": URL, "status": "pending", "retry_after": 3}, 3)
         self.fake.add(200, PRICE)
@@ -75,6 +80,7 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(body, {"url": URL, "wait": 60, "city": "spb"})
 
     def test_pending_past_the_timeout_raises(self):
+        """Pending дольше таймаута — ошибка timeout."""
         for _ in range(10):
             self.fake.add(202, {"status": "pending", "retry_after": 10}, 10)
         with self.assertRaises(PendingTimeout) as e:
@@ -83,6 +89,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), 3)
 
     def test_no_price_is_a_page_error_with_what_was_found(self):
+        """Нет цены — исключение с тем, что нашлось на странице."""
         self.fake.add(422, {"url": URL, "price": None, "in_stock": True, "stock": "in_stock", "title": "Price on request",
                             "details": {"brand": "Acme"},
                             "error": {"code": "no_price", "message": "No price", "page_title": "Price on request"}})
@@ -95,6 +102,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), 1)
 
     def test_errors_are_raised_at_once(self):
+        """Ошибки бросаются сразу, без повторов."""
         for status, code in [(401, "invalid_key"), (402, "no_subscription"), (400, "invalid_url"), (429, "quota_exceeded")]:
             fake = Fake()
             fake.add(status, {"error": {"code": code, "message": "m"}})
@@ -105,6 +113,7 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(fake.pauses, [])
 
     def test_rate_limit_server_error_and_network_failure_are_retried(self):
+        """Лимит в минуту, ошибка сервера и сетевой сбой повторяются."""
         self.fake.add(429, {"error": {"code": "rate_limited", "message": "m"}}, 4)
         self.fake.add(503, {"error": {"code": "unavailable", "message": "m"}}, 6)
         self.fake.add(0, None)
@@ -117,6 +126,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.fake.pauses[:2], [4, 6])
 
     def test_prices_repeat_only_the_pending_urls_and_keep_the_order(self):
+        """Пакет: повторяются только ссылки в pending, порядок сохраняется."""
         self.fake.add(200, {"results": [
             {"url": "https://a.ru/1", "status": "ok", "price": 100, "currency": "RUB"},
             {"url": "https://b.ru/2", "status": "pending"},
@@ -134,6 +144,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(self.fake.requests[1][3]["urls"], ["https://b.ru/2"])
 
     def test_prices_still_pending_at_the_timeout_give_the_finished_ones(self):
+        """Пакет: при таймауте отдаются готовые ссылки."""
         for _ in range(5):
             self.fake.add(200, {"results": [{"url": "https://a.ru/1", "status": "ok", "price": 1},
                                             {"url": "https://b.ru/2", "status": "pending"}], "pending": 1, "retry_after": 10})
@@ -142,6 +153,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([x.url for x in e.exception.partial_results], ["https://a.ru/1"])
 
     def test_prices_are_sent_by_100(self):
+        """Пакет отправляется частями по 100."""
         urls = [f"https://a.ru/{i}" for i in range(150)]
         for part in (urls[:100], urls[100:]):
             self.fake.add(200, {"results": [{"url": u, "status": "ok", "price": 1} for u in part], "pending": 0})
@@ -150,6 +162,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), 2)
 
     def test_search_waits_for_pending(self):
+        """Поиск ждёт pending."""
         self.fake.add(202, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
         self.fake.add(200, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 1, "cached": False,
                             "items": [{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000, "rating": 4.8}]})
@@ -159,6 +172,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.fake.requests), 2)
 
     def test_category_failure_is_a_plain_error(self):
+        """Ошибка категории — обычная PriceApiError."""
         self.fake.add(422, {"site": "dns-shop.ru", "url": "https://www.dns-shop.ru/catalog/x/", "error": {"code": "no_products", "message": "m"}})
         with self.assertRaises(PriceApiError) as e:
             self.fake.client().category("https://www.dns-shop.ru/catalog/x/")
@@ -166,6 +180,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(e.exception.code, "no_products")
 
     def test_account(self):
+        """Аккаунт."""
         self.fake.add(200, {"plan": "trial", "active": True, "requests_limit": 1000, "requests_used": 10, "requests_left": 990, "per_minute": 60})
         account = self.fake.client().account()
         self.assertEqual(account.plan, "trial")

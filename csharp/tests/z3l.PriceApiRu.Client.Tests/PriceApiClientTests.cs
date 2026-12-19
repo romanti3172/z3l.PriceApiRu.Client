@@ -5,7 +5,7 @@ using Xunit;
 
 namespace z3l.PriceApiRu.Client.Tests;
 
-/// <summary>All requests go to a fake handler: nothing reaches priceapi.ru, and pauses only move a fake clock.</summary>
+/// <summary>Все запросы идут в подменённый обработчик: к priceapi.ru ничего не уходит, паузы только сдвигают поддельные часы.</summary>
 public class PriceApiClientTests
 {
     const string Url = "https://shop.example.ru/product/1";
@@ -15,6 +15,7 @@ public class PriceApiClientTests
          "checked_at":"2026-10-31T20:15:04Z","cached":false}
         """;
 
+    /// <summary>Поддельный HTTP: очередь ответов (код 0 — сетевой сбой) и записанные запросы.</summary>
     sealed class Fake : HttpMessageHandler
     {
         public readonly Queue<(int Status, string Body, int? RetryAfter)> Answers = new();
@@ -38,6 +39,7 @@ public class PriceApiClientTests
     readonly List<TimeSpan> pauses = new();
     DateTimeOffset now = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Клиент, который ходит в поддельный HTTP и спит по поддельным часам.</summary>
     PriceApiClient Client(TimeSpan? timeout = null) => new("pa_test", new PriceApiClientOptions
     {
         Timeout = timeout ?? TimeSpan.FromMinutes(5),
@@ -45,6 +47,7 @@ public class PriceApiClientTests
         Delay = (d, _) => { pauses.Add(d); now += d; return Task.CompletedTask; },
     }, new HttpClient(fake));
 
+    /// <summary>Цена: ждёт pending и повторяет тот же запрос.</summary>
     [Fact]
     public async Task Price_waits_for_pending_and_repeats_the_same_request()
     {
@@ -76,6 +79,7 @@ public class PriceApiClientTests
         });
     }
 
+    /// <summary>Pending дольше таймаута — ошибка timeout.</summary>
     [Fact]
     public async Task Price_pending_past_the_timeout_throws_timeout()
     {
@@ -84,9 +88,10 @@ public class PriceApiClientTests
         var e = await Assert.ThrowsAsync<PriceApiTimeoutException>(() => Client(TimeSpan.FromSeconds(25)).GetPriceAsync(Url));
 
         Assert.Equal("timeout", e.Code);
-        Assert.Equal(3, fake.Requests.Count); // at 0 s, 10 s, 20 s; the next pause would pass 25 s
+        Assert.Equal(3, fake.Requests.Count); // в 0, 10 и 20 с; следующая пауза вышла бы за 25 с
     }
 
+    /// <summary>Нет цены — исключение с тем, что нашлось на странице.</summary>
     [Fact]
     public async Task Price_no_price_is_a_page_exception_with_what_was_found()
     {
@@ -105,6 +110,7 @@ public class PriceApiClientTests
         Assert.Single(fake.Requests);
     }
 
+    /// <summary>Ошибки бросаются сразу, без повторов.</summary>
     [Theory]
     [InlineData(401, "invalid_key")]
     [InlineData(402, "no_subscription")]
@@ -122,6 +128,7 @@ public class PriceApiClientTests
         Assert.Empty(pauses);
     }
 
+    /// <summary>Лимит в минуту, ошибка сервера и сетевой сбой повторяются.</summary>
     [Fact]
     public async Task Rate_limit_server_error_and_network_failure_are_retried()
     {
@@ -138,6 +145,7 @@ public class PriceApiClientTests
         Assert.Equal(TimeSpan.FromSeconds(6), pauses[1]);
     }
 
+    /// <summary>Пакет: повторяются только ссылки в pending, порядок сохраняется.</summary>
     [Fact]
     public async Task Prices_repeat_only_the_pending_urls_and_keep_the_order()
     {
@@ -163,6 +171,7 @@ public class PriceApiClientTests
         Assert.Equal(new[] { "https://b.ru/2" }, second.RootElement.GetProperty("urls").EnumerateArray().Select(x => x.GetString()));
     }
 
+    /// <summary>Пакет: при таймауте отдаются готовые ссылки.</summary>
     [Fact]
     public async Task Prices_still_pending_at_the_timeout_give_the_finished_ones()
     {
@@ -177,6 +186,7 @@ public class PriceApiClientTests
         Assert.Equal("https://a.ru/1", Assert.Single(e.PartialResults!).Url);
     }
 
+    /// <summary>Пакет отправляется частями по 100.</summary>
     [Fact]
     public async Task Prices_are_sent_by_100()
     {
@@ -190,6 +200,7 @@ public class PriceApiClientTests
         Assert.Equal(2, fake.Requests.Count);
     }
 
+    /// <summary>Поиск ждёт pending.</summary>
     [Fact]
     public async Task Search_waits_for_pending()
     {
@@ -208,6 +219,7 @@ public class PriceApiClientTests
         Assert.All(fake.Requests, r => Assert.Equal("/v1/search", r.Path));
     }
 
+    /// <summary>Ошибка категории — обычное PriceApiException.</summary>
     [Fact]
     public async Task Category_failure_is_a_plain_api_exception()
     {
@@ -219,6 +231,7 @@ public class PriceApiClientTests
         Assert.Equal("no_products", e.Code);
     }
 
+    /// <summary>Аккаунт читается.</summary>
     [Fact]
     public async Task Account_is_read()
     {

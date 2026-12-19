@@ -1,4 +1,4 @@
-"""Client of PriceAPI (priceapi.ru): price, stock and details of a product by its page URL."""
+"""Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу."""
 
 from .client import *  # noqa: F401,F403
 from .client import __all__  # noqa: F401

@@ -5,22 +5,24 @@ declare(strict_types=1);
 namespace Z3l\PriceApiRu;
 
 /**
- * Client of PriceAPI (priceapi.ru): price, stock and details of a product by its page URL.
+ * Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу.
  *
- * Every method waits for pages that are still loading (HTTP 202 / status "pending"): it sleeps
- * retry_after seconds and repeats the same request until the answer is ready or the overall
- * timeout runs out. Rate limits (429 rate_limited), 5xx and network failures are retried with a
- * pause too; any other error is thrown at once as PriceApiException.
+ * Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
+ * спит retry_after секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
+ * общий таймаут. Превышение лимита в минуту (429 rate_limited), ответы 5xx и сетевые сбои тоже
+ * повторяются с паузой; остальные ошибки сразу бросаются как PriceApiException.
  *
- * Answers are the API's JSON as associative arrays: see https://priceapi.ru/docs for the fields
+ * Ответы — JSON API в виде ассоциативных массивов; поля описаны в https://priceapi.ru/docs
  * (price, old_price, currency, in_stock, stock, title, details, source, city, checked_at, cached).
  */
 final class Client
 {
-    /** The API takes up to 100 URLs in one /v1/prices request; longer lists are sent in parts. */
+    /** Сколько ссылок API принимает в одном запросе /v1/prices; длинные списки отправляются частями. */
     public const MAX_BATCH = 100;
 
+    /** Ключ API. */
     private string $apiKey;
+    /** Адрес API без косой черты в конце. */
     private string $baseUrl;
     /** @var callable(string, string, array<string,string>, ?string, int): array{0:int,1:array<string,string>,2:string} */
     private $transport;
@@ -30,20 +32,23 @@ final class Client
     private $clock;
 
     /**
-     * @param string $apiKey the key from https://priceapi.ru/cabinet/keys (pa_...)
+     * Создаёт клиент.
+     *
+     * @param string $apiKey ключ из кабинета https://priceapi.ru/cabinet/keys (pa_...)
      * @param array{base_url?:string, timeout?:float, wait?:int, retry_delay?:float, transport?:callable, sleep?:callable, clock?:callable} $options
-     *   base_url: https://priceapi.ru, or https://urltoprice.com for the international site;
-     *   timeout: overall seconds for one call, waiting for pending pages and retries included (300);
-     *   wait: seconds the server holds one request waiting for the page, 0..120 (60);
-     *   retry_delay: pause before a retry when the API does not say how long to wait (5);
-     *   transport: replaces the HTTP layer: fn(method, url, headers, body, timeout) => [status, headers, body],
-     *   throws TransportException on a network failure.
+     *   base_url: https://priceapi.ru или https://urltoprice.com для международного сайта;
+     *   timeout: сколько всего секунд длится один вызов, с ожиданием загрузки и повторами (300);
+     *   wait: сколько секунд сервер держит один запрос, ожидая страницу, 0..120 (60);
+     *   retry_delay: пауза перед повтором, если API не сказал, сколько ждать (5);
+     *   transport: замена HTTP-слоя: fn(метод, адрес, заголовки, тело, таймаут) => [код, заголовки, тело],
+     *   при сетевом сбое бросает TransportException;
+     *   sleep, clock: пауза и часы, подменяются в тестах.
      */
     public function __construct(string $apiKey, private array $options = [])
     {
         $apiKey = trim($apiKey);
         if ($apiKey === '') {
-            throw new \InvalidArgumentException('API key is required');
+            throw new \InvalidArgumentException('Нужен ключ API');
         }
         $this->apiKey = $apiKey;
         $this->baseUrl = rtrim($options['base_url'] ?? 'https://priceapi.ru', '/');
@@ -53,18 +58,19 @@ final class Client
     }
 
     /**
-     * Price, stock and details by a product page URL (POST /v1/price).
+     * Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
      *
-     * @param array{max_age?:int, city?:string, timeout?:float} $options
+     * @param string $url ссылка на страницу товара
+     * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
      * @return array<string,mixed> price, old_price, currency, in_stock, stock, title, details, source, city, checked_at, cached
-     * @throws PageException 422: the page did not load or has no price (getPartial() has title, stock, details)
-     * @throws PendingTimeoutException the page was still loading when the timeout ran out
-     * @throws PriceApiException any other error
+     * @throws PageException 422: страница не загрузилась или на ней нет цены (в getPartial() — название, наличие, характеристики)
+     * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
+     * @throws PriceApiException любая другая ошибка
      */
     public function price(string $url, array $options = []): array
     {
         if ($url === '') {
-            throw new \InvalidArgumentException('URL is required');
+            throw new \InvalidArgumentException('Нужна ссылка');
         }
         return $this->send('POST', '/v1/price', fn (int $wait) => [
             'url' => $url, 'max_age' => $options['max_age'] ?? null, 'wait' => $wait, 'city' => $options['city'] ?? null,
@@ -72,14 +78,14 @@ final class Client
     }
 
     /**
-     * Prices of many URLs (POST /v1/prices, by 100). Waits until no URL is pending, repeating the request
-     * only for the pending ones. Every URL comes back once, with status ok or error, in the order given
-     * ("url" is the normalized URL).
+     * Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
+     * pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
+     * в порядке запроса ("url" — нормализованная ссылка).
      *
-     * @param string[] $urls
-     * @param array{max_age?:int, city?:string, timeout?:float} $options
+     * @param string[] $urls ссылки на страницы товаров
+     * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
      * @return list<array<string,mixed>>
-     * @throws PendingTimeoutException some URLs were still loading; getPartialResults() has the finished ones
+     * @throws PendingTimeoutException часть страниц ещё грузилась; готовые ссылки — в getPartialResults()
      */
     public function prices(array $urls, array $options = []): array
     {
@@ -97,6 +103,7 @@ final class Client
                 if ($order === null) {
                     $order = $items;
                 } else {
+                    // подставляем готовые ответы на место ссылок, которые ждали
                     $done = [];
                     foreach ($items as $item) {
                         $done[$item['url']] ??= $item;
@@ -120,7 +127,7 @@ final class Client
                         }
                     }
                     throw new PendingTimeoutException(
-                        sprintf('PriceAPI: %d page(s) were still loading when the timeout ran out', count($pending)), $result);
+                        sprintf('PriceAPI: страниц ещё загружалось, когда истёк таймаут: %d', count($pending)), $result);
                 }
             }
             array_push($result, ...$order);
@@ -129,15 +136,17 @@ final class Client
     }
 
     /**
-     * A page of a store's own search results (POST /v1/search).
+     * Страница результатов поиска магазина (POST /v1/search).
      *
-     * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options
+     * @param string $site домен магазина, например wildberries.ru
+     * @param string $query что искать
+     * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
      * @return array<string,mixed> site, query, page, city, total, items, cost, checked_at, cached
      */
     public function search(string $site, string $query, array $options = []): array
     {
         if ($site === '' || $query === '') {
-            throw new \InvalidArgumentException('site and query are required');
+            throw new \InvalidArgumentException('Нужны сайт и текст запроса');
         }
         return $this->send('POST', '/v1/search', fn (int $wait) => [
             'site' => $site, 'query' => $query, 'page' => $options['page'] ?? null, 'city' => $options['city'] ?? null,
@@ -146,15 +155,16 @@ final class Client
     }
 
     /**
-     * A page of the products of a store's category by its link (POST /v1/category).
+     * Страница товаров категории магазина по её ссылке (POST /v1/category).
      *
-     * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options
+     * @param string $url ссылка на категорию, как в браузере
+     * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
      * @return array<string,mixed> site, url, page, city, total, items, cost, checked_at, cached
      */
     public function category(string $url, array $options = []): array
     {
         if ($url === '') {
-            throw new \InvalidArgumentException('URL is required');
+            throw new \InvalidArgumentException('Нужна ссылка');
         }
         return $this->send('POST', '/v1/category', fn (int $wait) => [
             'url' => $url, 'page' => $options['page'] ?? null, 'city' => $options['city'] ?? null,
@@ -162,39 +172,43 @@ final class Client
         ], $this->deadline($options['timeout'] ?? null));
     }
 
-    /** Sites of search and categories, city keys (GET /v1/sites). Free. */
+    /** Сайты, где работают поиск и категории, и ключи городов (GET /v1/sites). Не тратит лимит. */
     public function sites(): array
     {
         return $this->send('GET', '/v1/sites', null, $this->deadline(null));
     }
 
-    /** The plan and the responses left this month (GET /v1/account). Free. */
+    /** Тариф и сколько ответов осталось в этом месяце (GET /v1/account). Не тратит лимит. */
     public function account(): array
     {
         return $this->send('GET', '/v1/account', null, $this->deadline(null));
     }
 
+    /** Текущее время по часам клиента, секунды. */
     private function now(): float
     {
         return (float) ($this->clock)();
     }
 
+    /** Момент, после которого ждать больше нельзя. */
     private function deadline(?float $timeout): float
     {
         return $this->now() + ($timeout ?? (float) ($this->options['timeout'] ?? 300));
     }
 
+    /** Пауза перед повтором, если API не сказал, сколько ждать. */
     private function retryDelay(): float
     {
         return (float) ($this->options['retry_delay'] ?? 5);
     }
 
+    /** Растущая пауза после сбоя: 5, 10, 20, 30 секунд. */
     private function backoff(int $failures): float
     {
         return min(30.0, $this->retryDelay() * 2 ** min($failures - 1, 5));
     }
 
-    /** Sleeps unless the pause would go past the deadline; false then. */
+    /** Спит, если пауза не выйдет за срок; иначе возвращает false. */
     private function pause(float $seconds, float $deadline): bool
     {
         $seconds = max(0.0, $seconds);
@@ -205,14 +219,19 @@ final class Client
         return true;
     }
 
-    /** @return array<string,mixed> */
+    /**
+     * Один вызов API со всем ожиданием: 202 — пауза retry_after и тот же запрос; 429 rate_limited, 5xx
+     * и сетевой сбой — пауза и повтор; 200 — разобранный JSON; всё остальное — исключение.
+     *
+     * @return array<string,mixed>
+     */
     private function send(string $method, string $path, ?callable $makeBody, float $deadline): array
     {
         $failures = 0;
         while (true) {
             $left = $deadline - $this->now();
             if ($left <= 0) {
-                throw new PendingTimeoutException('PriceAPI: the timeout ran out');
+                throw new PendingTimeoutException('PriceAPI: истёк таймаут');
             }
             $wait = max(0, min((int) ($this->options['wait'] ?? 60), 120, (int) floor($left)));
             $headers = [
@@ -230,10 +249,10 @@ final class Client
             try {
                 [$status, $responseHeaders, $text] = ($this->transport)($method, $this->baseUrl . $path, $headers, $body, $wait + 30);
             } catch (TransportException $e) {
-                // network failure or a hung connection: retry with a growing pause
+                // сетевой сбой или зависшее соединение: повтор с растущей паузой
                 $failures++;
                 if (!$this->pause($this->backoff($failures), $deadline)) {
-                    throw new PendingTimeoutException('PriceAPI: no answer before the timeout: ' . $e->getMessage(), null, $e);
+                    throw new PendingTimeoutException('PriceAPI: нет ответа до истечения таймаута: ' . $e->getMessage(), null, $e);
                 }
                 continue;
             }
@@ -241,7 +260,7 @@ final class Client
             $data = json_decode($text, true);
             if ($status === 200) {
                 if (!is_array($data)) {
-                    throw new PriceApiException(200, 'invalid_answer', 'PriceAPI: the answer is not JSON: ' . self::short($text));
+                    throw new PriceApiException(200, 'invalid_answer', 'PriceAPI: ответ — не JSON: ' . self::short($text));
                 }
                 return $data;
             }
@@ -256,14 +275,15 @@ final class Client
             }
 
             if ($status === 202) {
-                // the page is still loading: wait as asked and repeat the same request
+                // страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
                 if (!$this->pause($retryAfter ?? $this->retryDelay(), $deadline)) {
-                    throw new PendingTimeoutException('PriceAPI: the page was still loading when the timeout ran out');
+                    throw new PendingTimeoutException('PriceAPI: страница ещё загружалась, когда истёк таймаут');
                 }
                 continue;
             }
 
             if (($status === 429 && ($error['code'] ?? '') === 'rate_limited') || $status >= 500) {
+                // лимит в минуту или временная ошибка сервера: пауза и повтор
                 $failures++;
                 $pause = $retryAfter ?? ($status === 429 ? 10.0 : $this->backoff($failures));
                 if (!$this->pause($pause, $deadline)) {
@@ -276,6 +296,7 @@ final class Client
         }
     }
 
+    /** Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице. */
     private static function error(int $status, array $error, array $data, string $text, string $path): PriceApiException
     {
         $code = (string) (($error['code'] ?? '') !== '' ? $error['code'] : 'http_' . $status);
@@ -286,13 +307,15 @@ final class Client
         return new PriceApiException($status, $code, $message, $data);
     }
 
+    /** Начало длинного ответа для сообщения об ошибке. */
     private static function short(string $text): string
     {
         return mb_strlen($text) > 300 ? mb_substr($text, 0, 300) . '...' : $text;
     }
 
     /**
-     * The default transport on ext-curl.
+     * HTTP-запрос через ext-curl: транспорт по умолчанию. Ответы 4xx/5xx возвращает, а не бросает;
+     * при сетевом сбое бросает TransportException.
      *
      * @param array<string,string> $headers
      * @return array{0:int,1:array<string,string>,2:string}

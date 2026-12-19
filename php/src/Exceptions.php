@@ -4,13 +4,15 @@ declare(strict_types=1);
 
 namespace Z3l\PriceApiRu;
 
-/** An error answer of the API (4xx/5xx) or a failure to get one. */
+/** Ошибка API (ответ 4xx/5xx) или не удалось получить ответ. */
 class PriceApiException extends \RuntimeException
 {
     /**
-     * @param int $status HTTP status; 0 when no answer came
-     * @param string $errorCode invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
-     * @param array<string,mixed>|null $body the error answer
+     * Создаёт исключение.
+     *
+     * @param int $status HTTP-код ответа; 0, если ответа не было
+     * @param string $errorCode код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
+     * @param array<string,mixed>|null $body ответ с ошибкой
      */
     public function __construct(
         private readonly int $status,
@@ -22,65 +24,85 @@ class PriceApiException extends \RuntimeException
         parent::__construct($message, $status, $previous);
     }
 
+    /** HTTP-код ответа; 0, если ответа не было. */
     public function getStatus(): int
     {
         return $this->status;
     }
 
-    /** The API's machine-readable code (getCode() of an exception is the HTTP status). */
+    /** Код ошибки API (getCode() исключения — это HTTP-код). */
     public function getErrorCode(): string
     {
         return $this->errorCode;
     }
 
-    /** @return array<string,mixed>|null */
+    /**
+     * Ответ с ошибкой.
+     *
+     * @return array<string,mixed>|null
+     */
     public function getBody(): ?array
     {
         return $this->body;
     }
 }
 
-/** 422: the page did not load or has no price. getPartial() holds what was found on it. */
+/** 422: страница не загрузилась или на ней нет цены. В getPartial() — то, что на ней нашлось. */
 final class PageException extends PriceApiException
 {
     /**
-     * @param array<string,mixed>|null $partial
-     * @param array<string,mixed>|null $body
+     * Создаёт исключение.
+     *
+     * @param array<string,mixed>|null $partial поля страницы без цены
+     * @param array<string,mixed>|null $body ответ с ошибкой
      */
     public function __construct(string $errorCode, string $message, private readonly ?array $partial, private readonly ?string $pageTitle, ?array $body)
     {
         parent::__construct(422, $errorCode, $message, $body);
     }
 
-    /** @return array<string,mixed>|null title, in_stock, stock, details of a page without a price; null if it did not load */
+    /**
+     * Название, наличие, характеристики страницы без цены.
+     *
+     * @return array<string,mixed>|null null, если страница не загрузилась
+     */
     public function getPartial(): ?array
     {
         return $this->partial;
     }
 
+    /** Заголовок страницы. */
     public function getPageTitle(): ?string
     {
         return $this->pageTitle;
     }
 }
 
-/** The overall timeout ran out while the page was still loading. */
+/** Общий таймаут истёк, а страница ещё грузилась. */
 final class PendingTimeoutException extends PriceApiException
 {
-    /** @param list<array<string,mixed>>|null $partialResults */
+    /**
+     * Создаёт исключение.
+     *
+     * @param list<array<string,mixed>>|null $partialResults готовые ссылки пакета
+     */
     public function __construct(string $message, private readonly ?array $partialResults = null, ?\Throwable $previous = null)
     {
         parent::__construct(0, 'timeout', $message, null, $previous);
     }
 
-    /** @return list<array<string,mixed>>|null for a batch: the URLs that did finish (ok or error) */
+    /**
+     * Для пакета ссылок: готовые ссылки (ok или error) в порядке запроса.
+     *
+     * @return list<array<string,mixed>>|null
+     */
     public function getPartialResults(): ?array
     {
         return $this->partialResults;
     }
 }
 
-/** Thrown by a transport when no HTTP answer came (connection refused, reset, timed out). */
+/** Бросается транспортом, когда HTTP-ответа нет: соединение отклонено, оборвано или зависло. */
 final class TransportException extends \RuntimeException
 {
 }

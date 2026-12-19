@@ -1,9 +1,9 @@
-"""Client of PriceAPI (priceapi.ru): price, stock and details of a product by its page URL.
+"""Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу.
 
-Every method waits for pages that are still loading (HTTP 202 / status "pending"): it sleeps
-``retry_after`` seconds and repeats the same request until the answer is ready or the overall
-timeout runs out. Rate limits (429 rate_limited), 5xx and network failures are retried with a
-pause too; any other error is raised at once as :class:`PriceApiError`.
+Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
+спит ``retry_after`` секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
+общий таймаут. Превышение лимита в минуту (429 rate_limited), ответы 5xx и сетевые сбои тоже
+повторяются с паузой; остальные ошибки сразу бросаются как :class:`PriceApiError`.
 """
 
 from __future__ import annotations
@@ -35,17 +35,18 @@ __all__ = [
 ]
 
 DEFAULT_BASE_URL = "https://priceapi.ru"
+# Сколько ссылок API принимает в одном запросе /v1/prices; длинные списки отправляются частями.
 MAX_BATCH = 100
 
-# transport(method, url, headers, body, timeout) -> (status, headers with lower-case names, body)
+# transport(метод, адрес, заголовки, тело, таймаут) -> (код ответа, заголовки с именами в нижнем регистре, тело)
 Transport = Callable[[str, str, Dict[str, str], Optional[bytes], float], Tuple[int, Dict[str, str], bytes]]
 
 
-# ---------------------------------------------------------------- models
+# ---------------------------------------------------------------- модели ответов
 
 
 def _build(cls, data: Optional[dict]):
-    """Builds a dataclass from a JSON object, ignoring fields it does not know."""
+    """Создаёт dataclass из объекта JSON, пропуская незнакомые поля."""
     if data is None:
         return None
     known = {f.name for f in fields(cls)}
@@ -57,12 +58,16 @@ def _build(cls, data: Optional[dict]):
 
 @dataclass
 class Spec:
+    """Одна характеристика товара."""
+
     name: str = ""
     value: str = ""
 
 
 @dataclass
 class Table:
+    """Таблица размеров или моделей со страницы товара."""
+
     title: Optional[str] = None
     columns: Optional[List[str]] = None
     rows: Optional[List[List[str]]] = None
@@ -70,20 +75,21 @@ class Table:
 
 @dataclass
 class Details:
-    """What the page tells about the product; any field may be None."""
+    """Что страница сообщает о товаре; любое поле может быть None."""
 
-    image: Optional[str] = None
-    images: Optional[List[str]] = None
-    description: Optional[str] = None
+    image: Optional[str] = None  # главное фото
+    images: Optional[List[str]] = None  # все фото
+    description: Optional[str] = None  # описание простым текстом
     brand: Optional[str] = None
-    mpn: Optional[str] = None
-    sku: Optional[str] = None
-    specs: Optional[List[Spec]] = None
-    categories: Optional[List[str]] = None
-    tables: Optional[List[Table]] = None
+    mpn: Optional[str] = None  # артикул производителя
+    sku: Optional[str] = None  # артикул магазина
+    specs: Optional[List[Spec]] = None  # характеристики в порядке страницы
+    categories: Optional[List[str]] = None  # категории из «хлебных крошек», от самой широкой
+    tables: Optional[List[Table]] = None  # таблицы размеров и моделей
 
     @classmethod
     def from_json(cls, data: Optional[dict]) -> Optional["Details"]:
+        """Создаёт Details из объекта JSON."""
         d = _build(cls, data)
         if d is not None:
             if d.specs is not None:
@@ -95,24 +101,25 @@ class Details:
 
 @dataclass
 class Price:
-    """The answer of /v1/price."""
+    """Ответ /v1/price: цена товара по ссылке."""
 
-    url: str = ""
-    price: Optional[float] = None
-    old_price: Optional[float] = None
-    currency: Optional[str] = None
-    in_stock: Optional[bool] = None
+    url: str = ""  # нормализованная ссылка
+    price: Optional[float] = None  # None, если товара нет и цена не показана
+    old_price: Optional[float] = None  # зачёркнутая цена до скидки
+    currency: Optional[str] = None  # код ISO 4217: RUB, KZT...
+    in_stock: Optional[bool] = None  # можно ли купить; None — страница не сообщает
     stock: Optional[str] = None  # in_stock, on_order, in_transit, out_of_stock, unknown
     title: Optional[str] = None
     details: Optional[Details] = None
-    source: Optional[str] = None  # jsonld, microdata, meta, site, vision
-    city: Optional[str] = None
-    checked_at: Optional[str] = None  # ISO 8601, UTC
-    cached: bool = False
-    raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+    source: Optional[str] = None  # откуда цена: jsonld, microdata, meta, site, vision
+    city: Optional[str] = None  # город, для которого цена
+    checked_at: Optional[str] = None  # когда загружена страница, ISO 8601, UTC
+    cached: bool = False  # ответ из сохранённой загрузки
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False)  # исходный JSON
 
     @classmethod
     def from_json(cls, data: dict) -> "Price":
+        """Создаёт Price из объекта JSON."""
         p = _build(cls, data)
         p.details = Details.from_json(data.get("details"))
         return p
@@ -120,14 +127,16 @@ class Price:
 
 @dataclass
 class ErrorInfo:
-    code: str = ""
+    """Описание ошибки из ответа API."""
+
+    code: str = ""  # no_price, not_loaded, invalid_url...
     message: Optional[str] = None
-    page_title: Optional[str] = None
+    page_title: Optional[str] = None  # заголовок страницы без цены
 
 
 @dataclass
 class PricesItem:
-    """One URL of /v1/prices: status "ok" carries the price fields, "error" carries ``error``."""
+    """Одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле ``error``."""
 
     url: str = ""
     status: str = ""
@@ -147,10 +156,12 @@ class PricesItem:
 
     @property
     def ok(self) -> bool:
+        """Есть ответ с ценой или «нет в наличии»."""
         return self.status == "ok"
 
     @classmethod
     def from_json(cls, data: dict) -> "PricesItem":
+        """Создаёт PricesItem из объекта JSON."""
         p = _build(cls, data)
         p.details = Details.from_json(data.get("details"))
         p.error = _build(ErrorInfo, data.get("error"))
@@ -159,36 +170,39 @@ class PricesItem:
 
 @dataclass
 class SearchItem:
+    """Товар на странице поиска или категории."""
+
     url: str = ""
     title: Optional[str] = None
     brand: Optional[str] = None
-    price: Optional[float] = None
+    price: Optional[float] = None  # цена, которую показывает карточка в выдаче
     old_price: Optional[float] = None
     currency: Optional[str] = None
     in_stock: Optional[bool] = None
     stock: Optional[str] = None
     rating: Optional[float] = None
-    reviews: Optional[int] = None
-    seller: Optional[str] = None
+    reviews: Optional[int] = None  # число отзывов
+    seller: Optional[str] = None  # продавец
 
 
 @dataclass
 class SearchResult:
-    """The answer of /v1/search."""
+    """Ответ /v1/search: страница результатов поиска магазина."""
 
     site: str = ""
     query: str = ""
     page: int = 1
     city: Optional[str] = None
-    total: Optional[int] = None
+    total: Optional[int] = None  # сколько всего товаров нашёл сайт
     items: List[SearchItem] = field(default_factory=list)
-    cost: int = 0
+    cost: int = 0  # сколько ответов лимита занял ответ
     checked_at: Optional[str] = None
     cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_json(cls, data: dict) -> "SearchResult":
+        """Создаёт SearchResult из объекта JSON."""
         r = _build(cls, data)
         r.items = [_build(SearchItem, i) for i in data.get("items") or []]
         return r
@@ -196,13 +210,13 @@ class SearchResult:
 
 @dataclass
 class CategoryResult:
-    """The answer of /v1/category."""
+    """Ответ /v1/category: страница товаров категории."""
 
     site: str = ""
-    url: str = ""
+    url: str = ""  # ссылка на категорию без номера страницы
     page: int = 1
     city: Optional[str] = None
-    total: Optional[int] = None
+    total: Optional[int] = None  # сколько товаров в категории
     items: List[SearchItem] = field(default_factory=list)
     cost: int = 0
     checked_at: Optional[str] = None
@@ -211,6 +225,7 @@ class CategoryResult:
 
     @classmethod
     def from_json(cls, data: dict) -> "CategoryResult":
+        """Создаёт CategoryResult из объекта JSON."""
         r = _build(cls, data)
         r.items = [_build(SearchItem, i) for i in data.get("items") or []]
         return r
@@ -218,21 +233,24 @@ class CategoryResult:
 
 @dataclass
 class City:
+    """Город: ключ для параметра city и название."""
+
     key: str = ""
     name: str = ""
 
 
 @dataclass
 class Sites:
-    """The answer of /v1/sites."""
+    """Ответ /v1/sites: где работают поиск и категории, ключи городов."""
 
     categories: List[str] = field(default_factory=list)
     search: List[str] = field(default_factory=list)
     cities: List[City] = field(default_factory=list)
-    city_sites: List[str] = field(default_factory=list)
+    city_sites: List[str] = field(default_factory=list)  # сайты, где цена зависит от города
 
     @classmethod
     def from_json(cls, data: dict) -> "Sites":
+        """Создаёт Sites из объекта JSON."""
         s = _build(cls, data)
         s.cities = [_build(City, c) for c in data.get("cities") or []]
         return s
@@ -240,27 +258,27 @@ class Sites:
 
 @dataclass
 class Account:
-    """The answer of /v1/account."""
+    """Ответ /v1/account: тариф и остаток лимита."""
 
-    plan: Optional[str] = None
+    plan: Optional[str] = None  # trial, free или платный тариф; None — тарифа нет
     active: bool = False
     paid_until: Optional[str] = None
     month_start: Optional[str] = None
     month_end: Optional[str] = None
-    requests_limit: int = 0
+    requests_limit: int = 0  # ответов в месяц
     requests_used: int = 0
     requests_left: int = 0
-    per_minute: int = 0
+    per_minute: int = 0  # запросов в минуту
 
 
-# ---------------------------------------------------------------- errors
+# ---------------------------------------------------------------- ошибки
 
 
 class PriceApiError(Exception):
-    """An error answer of the API (4xx/5xx) or a failure to get one.
+    """Ошибка API (ответ 4xx/5xx) или не удалось получить ответ.
 
-    ``status`` is the HTTP status (0 when no answer came), ``code`` the API's code:
-    invalid_key, no_subscription, quota_exceeded, invalid_url, no_price...
+    ``status`` — HTTP-код (0, если ответа не было), ``code`` — код ошибки API:
+    invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
     """
 
     def __init__(self, status: int, code: str, message: str, body: Optional[dict] = None):
@@ -272,7 +290,7 @@ class PriceApiError(Exception):
 
 
 class PageError(PriceApiError):
-    """422: the page did not load or has no price. ``partial`` holds what was found on it."""
+    """422: страница не загрузилась или на ней нет цены. В ``partial`` — то, что на ней нашлось."""
 
     def __init__(self, code: str, message: str, partial: Optional[Price], page_title: Optional[str], body: Optional[dict]):
         super().__init__(422, code, message, body)
@@ -281,9 +299,9 @@ class PageError(PriceApiError):
 
 
 class PendingTimeout(PriceApiError):
-    """The overall timeout ran out while the page was still loading.
+    """Общий таймаут истёк, а страница ещё грузилась.
 
-    For a batch, ``partial_results`` holds the URLs that did finish (ok or error).
+    Для пакета ссылок в ``partial_results`` — готовые ссылки (ok или error).
     """
 
     def __init__(self, message: str, partial_results: Optional[List[PricesItem]] = None):
@@ -291,10 +309,11 @@ class PendingTimeout(PriceApiError):
         self.partial_results = partial_results
 
 
-# ---------------------------------------------------------------- transport
+# ---------------------------------------------------------------- HTTP
 
 
 def urllib_transport(method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: float):
+    """HTTP-запрос через стандартный urllib. Ответы 4xx/5xx возвращает, а не бросает."""
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -303,18 +322,20 @@ def urllib_transport(method: str, url: str, headers: Dict[str, str], body: Optio
         return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
 
 
-# ---------------------------------------------------------------- client
+# ---------------------------------------------------------------- клиент
 
 
 class PriceApiClient:
-    """Client of PriceAPI.
+    """Клиент PriceAPI.
 
-    :param api_key: the key from https://priceapi.ru/cabinet/keys (``pa_...``)
-    :param base_url: https://priceapi.ru, or https://urltoprice.com for the international site
-    :param timeout: overall seconds for one call, waiting for pending pages and retries included
-    :param wait: seconds the server holds one request waiting for the page (0..120)
-    :param retry_delay: pause before a retry when the API does not say how long to wait
-    :param transport: replaces the HTTP layer (tests, proxies); see :data:`Transport`
+    :param api_key: ключ из кабинета https://priceapi.ru/cabinet/keys (``pa_...``)
+    :param base_url: https://priceapi.ru или https://urltoprice.com для международного сайта
+    :param timeout: сколько всего секунд длится один вызов, с ожиданием загрузки и повторами
+    :param wait: сколько секунд сервер держит один запрос, ожидая страницу (0..120)
+    :param retry_delay: пауза перед повтором, если API не сказал, сколько ждать
+    :param transport: замена HTTP-слоя (прокси, свои сессии, тесты), см. :data:`Transport`
+    :param sleep: функция паузы (подменяется в тестах)
+    :param clock: монотонные часы в секундах (подменяются в тестах)
     """
 
     def __init__(
@@ -329,7 +350,7 @@ class PriceApiClient:
         clock: Callable[[], float] = time.monotonic,
     ):
         if not api_key or not api_key.strip():
-            raise ValueError("API key is required")
+            raise ValueError("Нужен ключ API")
         self.api_key = api_key.strip()
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
@@ -339,27 +360,31 @@ class PriceApiClient:
         self._sleep = sleep
         self._clock = clock
 
-    # ---- public methods
+    # ---- методы API
 
     def price(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Price:
-        """Price, stock and details by a product page URL (POST /v1/price).
+        """Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
 
-        :raises PageError: 422, the page did not load or has no price (``partial`` has title, stock, details)
-        :raises PendingTimeout: the page was still loading when the timeout ran out
-        :raises PriceApiError: any other error
+        :param url: ссылка на страницу товара
+        :param max_age: сколько секунд сохранённый ответ считается свежим (300..604800)
+        :param city: ключ города, см. :meth:`sites`
+        :param timeout: сколько всего ждать, секунд; по умолчанию — таймаут клиента
+        :raises PageError: 422, страница не загрузилась или на ней нет цены (в ``partial`` — название, наличие, характеристики)
+        :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
+        :raises PriceApiError: любая другая ошибка
         """
         if not url:
-            raise ValueError("URL is required")
+            raise ValueError("Нужна ссылка")
         data = self._send("POST", "/v1/price", lambda wait: {"url": url, "max_age": max_age, "wait": wait, "city": city}, self._deadline(timeout))
         return Price.from_json(data)
 
     def prices(self, urls: Iterable[str], *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> List[PricesItem]:
-        """Prices of many URLs (POST /v1/prices, by 100).
+        """Цены по многим ссылкам (POST /v1/prices, частями по 100).
 
-        Waits until no URL is pending, repeating the request only for the pending ones. Every URL
-        comes back once, with status "ok" or "error", in the order given (``url`` is normalized).
+        Ждёт, пока не останется ссылок в статусе pending, повторяя запрос только для них. Каждая ссылка
+        возвращается один раз, со статусом "ok" или "error", в порядке запроса (``url`` — нормализованная ссылка).
 
-        :raises PendingTimeout: some URLs were still loading; the finished ones are in ``partial_results``
+        :raises PendingTimeout: часть страниц ещё грузилась; готовые ссылки — в ``partial_results``
         """
         given = [u for u in urls if u]
         deadline = self._deadline(timeout)
@@ -374,6 +399,7 @@ class PriceApiClient:
                 if order is None:
                     order = items
                 else:
+                    # подставляем готовые ответы на место ссылок, которые ждали
                     done = {}
                     for item in items:
                         done.setdefault(item.url, item)
@@ -384,43 +410,53 @@ class PriceApiClient:
                 pause = data.get("retry_after") or self.retry_delay
                 if not self._pause(pause, deadline):
                     result.extend(x for x in order if x.status != "pending")
-                    raise PendingTimeout(f"PriceAPI: {len(pending)} page(s) were still loading when the timeout ran out", result)
+                    raise PendingTimeout(f"PriceAPI: страниц ещё загружалось, когда истёк таймаут: {len(pending)}", result)
             result.extend(order)
         return result
 
     def search(self, site: str, query: str, *, page: Optional[int] = None, city: Optional[str] = None,
                max_age: Optional[int] = None, timeout: Optional[float] = None) -> SearchResult:
-        """A page of a store's own search results (POST /v1/search)."""
+        """Страница результатов поиска магазина (POST /v1/search).
+
+        :param site: домен магазина, например "wildberries.ru"
+        :param query: что искать
+        :param page: номер страницы, 1..50
+        """
         if not site or not query:
-            raise ValueError("site and query are required")
+            raise ValueError("Нужны сайт и текст запроса")
         data = self._send("POST", "/v1/search", lambda wait: {"site": site, "query": query, "page": page, "city": city, "max_age": max_age, "wait": wait},
                           self._deadline(timeout))
         return SearchResult.from_json(data)
 
     def category(self, url: str, *, page: Optional[int] = None, city: Optional[str] = None,
                  max_age: Optional[int] = None, timeout: Optional[float] = None) -> CategoryResult:
-        """A page of the products of a store's category by its link (POST /v1/category)."""
+        """Страница товаров категории магазина по её ссылке (POST /v1/category).
+
+        :param url: ссылка на категорию, как в браузере
+        :param page: номер страницы, 1..50
+        """
         if not url:
-            raise ValueError("URL is required")
+            raise ValueError("Нужна ссылка")
         data = self._send("POST", "/v1/category", lambda wait: {"url": url, "page": page, "city": city, "max_age": max_age, "wait": wait},
                           self._deadline(timeout))
         return CategoryResult.from_json(data)
 
     def sites(self) -> Sites:
-        """Sites of search and categories, city keys (GET /v1/sites). Free."""
+        """Сайты, где работают поиск и категории, и ключи городов (GET /v1/sites). Не тратит лимит."""
         return Sites.from_json(self._send("GET", "/v1/sites", None, self._deadline(None)))
 
     def account(self) -> Account:
-        """The plan and the responses left this month (GET /v1/account). Free."""
+        """Тариф и сколько ответов осталось в этом месяце (GET /v1/account). Не тратит лимит."""
         return _build(Account, self._send("GET", "/v1/account", None, self._deadline(None)))
 
-    # ---- the waiting loop
+    # ---- цикл ожидания
 
     def _deadline(self, timeout: Optional[float]) -> float:
+        """Момент по часам клиента, после которого ждать больше нельзя."""
         return self._clock() + (self.timeout if timeout is None else timeout)
 
     def _pause(self, seconds: float, deadline: float) -> bool:
-        """Sleeps unless the pause would go past the deadline; False then."""
+        """Спит, если пауза не выйдет за срок; иначе возвращает False."""
         seconds = max(0.0, float(seconds))
         if self._clock() + seconds >= deadline:
             return False
@@ -428,11 +464,16 @@ class PriceApiClient:
         return True
 
     def _send(self, method: str, path: str, make_body: Optional[Callable[[int], dict]], deadline: float) -> dict:
+        """Один вызов API со всем ожиданием.
+
+        202 — пауза retry_after и тот же запрос; 429 rate_limited, 5xx и сетевой сбой — пауза и повтор;
+        200 — разобранный JSON; всё остальное — исключение.
+        """
         failures = 0
         while True:
             left = deadline - self._clock()
             if left <= 0:
-                raise PendingTimeout("PriceAPI: the timeout ran out")
+                raise PendingTimeout("PriceAPI: истёк таймаут")
             wait = max(0, min(self.wait, 120, int(left)))
             headers = {"Authorization": "Bearer " + self.api_key, "Accept": "application/json", "User-Agent": "z3l-priceapiru-client-python"}
             body = None
@@ -444,28 +485,29 @@ class PriceApiClient:
             try:
                 status, response_headers, raw = self._transport(method, self.base_url + path, headers, body, wait + 30)
             except (OSError, urllib.error.URLError) as e:
-                # network failure or a hung connection: retry with a growing pause
+                # сетевой сбой или зависшее соединение: повтор с растущей паузой
                 failures += 1
                 if not self._pause(self._backoff(failures), deadline):
-                    raise PendingTimeout(f"PriceAPI: no answer before the timeout: {e}") from e
+                    raise PendingTimeout(f"PriceAPI: нет ответа до истечения таймаута: {e}") from e
                 continue
 
             data = _parse(raw)
             if status == 200:
                 if not isinstance(data, dict):
-                    raise PriceApiError(200, "invalid_answer", "PriceAPI: the answer is not JSON: " + _short(raw))
+                    raise PriceApiError(200, "invalid_answer", "PriceAPI: ответ — не JSON: " + _short(raw))
                 return data
 
             error = data.get("error") if isinstance(data, dict) and isinstance(data.get("error"), dict) else {}
             retry_after = _retry_after(data, response_headers)
 
             if status == 202:
-                # the page is still loading: wait as asked and repeat the same request
+                # страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
                 if not self._pause(retry_after if retry_after is not None else self.retry_delay, deadline):
-                    raise PendingTimeout("PriceAPI: the page was still loading when the timeout ran out")
+                    raise PendingTimeout("PriceAPI: страница ещё загружалась, когда истёк таймаут")
                 continue
 
             if (status == 429 and error.get("code") == "rate_limited") or status >= 500:
+                # лимит в минуту или временная ошибка сервера: пауза и повтор
                 failures += 1
                 pause = retry_after if retry_after is not None else (10 if status == 429 else self._backoff(failures))
                 if not self._pause(pause, deadline):
@@ -475,10 +517,12 @@ class PriceApiClient:
             raise _error(status, error, data, raw, path)
 
     def _backoff(self, failures: int) -> float:
+        """Растущая пауза после сбоя: 5, 10, 20, 30 секунд."""
         return min(30.0, self.retry_delay * 2 ** min(failures - 1, 5))
 
 
 def _parse(raw: bytes) -> Any:
+    """Разбирает JSON ответа; None, если это не JSON."""
     try:
         return json.loads(raw.decode("utf-8")) if raw else None
     except (ValueError, UnicodeDecodeError):
@@ -486,6 +530,7 @@ def _parse(raw: bytes) -> Any:
 
 
 def _retry_after(data: Any, headers: Dict[str, str]) -> Optional[float]:
+    """Сколько ждать перед повтором: retry_after из тела или заголовок Retry-After."""
     if isinstance(data, dict) and isinstance(data.get("retry_after"), (int, float)):
         return float(data["retry_after"])
     try:
@@ -495,11 +540,13 @@ def _retry_after(data: Any, headers: Dict[str, str]) -> Optional[float]:
 
 
 def _short(raw: bytes) -> str:
+    """Начало длинного ответа для сообщения об ошибке."""
     text = raw.decode("utf-8", "replace")
     return text if len(text) <= 300 else text[:300] + "..."
 
 
 def _error(status: int, error: dict, data: Any, raw: bytes, path: str) -> PriceApiError:
+    """Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице."""
     code = error.get("code") or f"http_{status}"
     message = f"PriceAPI {status} {code}: {error.get('message') or _short(raw)}"
     body = data if isinstance(data, dict) else None

@@ -1,60 +1,80 @@
 /**
- * Client of PriceAPI (priceapi.ru): price, stock and details of a product by its page URL.
+ * Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу.
  *
- * Every method waits for pages that are still loading (HTTP 202 / status "pending"): it pauses
- * `retry_after` seconds and repeats the same request until the answer is ready or the overall
- * timeout runs out. Rate limits (429 rate_limited), 5xx and network failures are retried with a
- * pause too; any other error is thrown at once as PriceApiError.
+ * Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
+ * ждёт `retry_after` секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
+ * общий таймаут. Превышение лимита в минуту (429 rate_limited), ответы 5xx и сетевые сбои тоже
+ * повторяются с паузой; остальные ошибки сразу бросаются как PriceApiError.
  */
 
+/** Наличие: можно купить, под заказ, в пути, нет в наличии, неизвестно. */
 export type Stock = "in_stock" | "on_order" | "in_transit" | "out_of_stock" | "unknown";
 
+/** Одна характеристика товара. */
 export interface Spec { name: string; value: string }
+/** Таблица размеров или моделей со страницы товара. */
 export interface Table { title: string | null; columns: string[]; rows: string[][] }
 
-/** What the page tells about the product; any field may be null. */
+/** Что страница сообщает о товаре; любое поле может быть null. */
 export interface Details {
+  /** Главное фото. */
   image?: string | null;
+  /** Все фото. */
   images?: string[] | null;
+  /** Описание простым текстом. */
   description?: string | null;
   brand?: string | null;
-  /** The maker's part number. */
+  /** Артикул производителя, одинаковый во всех магазинах. */
   mpn?: string | null;
-  /** The store's own article number. */
+  /** Собственный артикул магазина. */
   sku?: string | null;
+  /** Характеристики в порядке страницы. */
   specs?: Spec[] | null;
-  /** Categories from the breadcrumb, the widest first. */
+  /** Категории из «хлебных крошек», от самой широкой. */
   categories?: string[] | null;
+  /** Таблицы размеров и моделей. */
   tables?: Table[] | null;
 }
 
-/** The answer of /v1/price. */
+/** Ответ /v1/price: цена товара по ссылке. */
 export interface Price {
+  /** Нормализованная ссылка: без меток отслеживания и якоря. */
   url: string;
+  /** Текущая цена; null, если товара нет и цена не показана. */
   price: number | null;
+  /** Зачёркнутая цена до скидки; null, если её нет. */
   old_price: number | null;
+  /** Код валюты ISO 4217: RUB, KZT, USD... */
   currency: string | null;
+  /** true — можно купить; false — нет или только предзаказ; null — страница не сообщает. */
   in_stock: boolean | null;
+  /** Наличие подробнее. */
   stock: Stock;
+  /** Название товара. */
   title: string | null;
+  /** Фото, описание, бренд, артикулы, характеристики. */
   details: Details | null;
-  /** jsonld, microdata, meta, site or vision. */
+  /** Откуда цена: jsonld, microdata, meta, site или vision. */
   source: string;
+  /** Город, для которого цена; null, если неизвестен. */
   city: string | null;
-  /** ISO 8601, UTC. */
+  /** Когда загружена страница: ISO 8601, UTC. */
   checked_at: string;
+  /** true — ответ из сохранённой загрузки не старше max_age. */
   cached: boolean;
 }
 
+/** Описание ошибки из ответа API: код (no_price, not_loaded...), текст, заголовок страницы. */
 export interface ErrorInfo { code: string; message?: string; page_title?: string | null }
 
-/** One URL of /v1/prices: status "ok" carries the price fields, "error" carries `error`. */
+/** Одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле `error`. */
 export interface PricesItem extends Partial<Omit<Price, "url">> {
   url: string;
   status: "ok" | "error";
   error?: ErrorInfo;
 }
 
+/** Товар на странице поиска или категории; price — цена из карточки в выдаче. */
 export interface SearchItem {
   url: string;
   title: string | null;
@@ -69,7 +89,7 @@ export interface SearchItem {
   seller: string | null;
 }
 
-/** The answer of /v1/search. */
+/** Ответ /v1/search: страница результатов поиска магазина. */
 export interface SearchResult {
   site: string;
   query: string;
@@ -77,13 +97,13 @@ export interface SearchResult {
   city: string | null;
   total: number | null;
   items: SearchItem[];
-  /** Responses of the quota this answer took. */
+  /** Сколько ответов лимита занял этот ответ. */
   cost: number;
   checked_at: string;
   cached: boolean;
 }
 
-/** The answer of /v1/category. */
+/** Ответ /v1/category: страница товаров категории. */
 export interface CategoryResult {
   site: string;
   url: string;
@@ -96,7 +116,7 @@ export interface CategoryResult {
   cached: boolean;
 }
 
-/** The answer of /v1/sites. */
+/** Ответ /v1/sites: где работают поиск и категории, ключи городов. */
 export interface Sites {
   categories: string[];
   search: string[];
@@ -104,7 +124,7 @@ export interface Sites {
   city_sites: string[];
 }
 
-/** The answer of /v1/account. */
+/** Ответ /v1/account: тариф и остаток лимита (requests_left). */
 export interface Account {
   plan: string | null;
   active: boolean;
@@ -117,48 +137,54 @@ export interface Account {
   per_minute?: number;
 }
 
+/** Настройки клиента; значения по умолчанию подходят. */
 export interface ClientOptions {
-  /** https://priceapi.ru by default; https://urltoprice.com for the international site. */
+  /** Адрес API: по умолчанию https://priceapi.ru, для международного сайта — https://urltoprice.com. */
   baseUrl?: string;
-  /** Overall milliseconds for one call, waiting for pending pages and retries included. Default 300000 (5 min). */
+  /** Сколько всего миллисекунд длится один вызов, с ожиданием загрузки и повторами. По умолчанию 300000 (5 минут). */
   timeoutMs?: number;
-  /** Seconds the server holds one request waiting for the page (0..120). Default 60. */
+  /** Сколько секунд сервер держит один запрос, ожидая страницу (0..120). По умолчанию 60. */
   wait?: number;
-  /** Pause before a retry when the API does not say how long to wait, ms. Default 5000. */
+  /** Пауза перед повтором, если API не сказал, сколько ждать, мс. По умолчанию 5000. */
   retryDelayMs?: number;
-  /** Replaces fetch (tests, proxies). */
+  /** Замена fetch (прокси, тесты). */
   fetch?: typeof fetch;
-  /** Replaces the pause (tests). */
+  /** Замена паузы (тесты). */
   sleep?: (ms: number) => Promise<void>;
-  /** Replaces the clock (tests), ms. */
+  /** Замена часов (тесты), мс. */
   now?: () => number;
 }
 
+/** Параметры price() и prices(). */
 export interface PriceOptions {
-  /** Seconds a stored result counts as fresh (300..604800). */
+  /** Сколько секунд сохранённый ответ считается свежим (300..604800). */
   maxAge?: number;
-  /** City key, see sites(). */
+  /** Ключ города, см. sites(). */
   city?: string;
-  /** Overall milliseconds for this call. */
+  /** Сколько всего ждать этот вызов, мс. */
   timeoutMs?: number;
+  /** Отмена вызова. */
   signal?: AbortSignal;
 }
 
+/** Параметры search() и category(). */
 export interface ListOptions {
+  /** Номер страницы, 1..50. */
   page?: number;
-  /** Seconds a stored page counts as fresh (60..3600). */
+  /** Сколько секунд сохранённая страница считается свежей (60..3600). */
   maxAge?: number;
   city?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
 
-/** An error answer of the API (4xx/5xx) or a failure to get one. */
+/** Ошибка API (ответ 4xx/5xx) или не удалось получить ответ. */
 export class PriceApiError extends Error {
-  /** HTTP status; 0 when no answer came. */
+  /** HTTP-код ответа; 0, если ответа не было. */
   readonly status: number;
-  /** invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout... */
+  /** Код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout... */
   readonly code: string;
+  /** Ответ с ошибкой. */
   readonly body: unknown;
 
   constructor(status: number, code: string, message: string, body?: unknown) {
@@ -170,9 +196,11 @@ export class PriceApiError extends Error {
   }
 }
 
-/** 422: the page did not load or has no price. `partial` holds what was found on it. */
+/** 422: страница не загрузилась или на ней нет цены. В `partial` — то, что на ней нашлось. */
 export class PageError extends PriceApiError {
+  /** Название, наличие, характеристики страницы без цены; null, если она не загрузилась. */
   readonly partial: Partial<Price> | null;
+  /** Заголовок страницы. */
   readonly pageTitle: string | null;
 
   constructor(code: string, message: string, partial: Partial<Price> | null, pageTitle: string | null, body: unknown) {
@@ -183,9 +211,9 @@ export class PageError extends PriceApiError {
   }
 }
 
-/** The overall timeout ran out while the page was still loading. */
+/** Общий таймаут истёк, а страница ещё грузилась. */
 export class PendingTimeoutError extends PriceApiError {
-  /** For a batch: the URLs that did finish (ok or error), in the order given. */
+  /** Для пакета ссылок: готовые ссылки (ok или error) в порядке запроса. */
   readonly partialResults: PricesItem[] | null;
 
   constructor(message: string, partialResults: PricesItem[] | null = null) {
@@ -195,11 +223,13 @@ export class PendingTimeoutError extends PriceApiError {
   }
 }
 
-/** The API takes up to 100 URLs in one /v1/prices request; longer lists are sent in parts. */
+/** Сколько ссылок API принимает в одном запросе /v1/prices; длинные списки отправляются частями. */
 export const MAX_BATCH = 100;
 
+/** Элемент ответа /v1/prices, включая статус pending. */
 type RawItem = Omit<PricesItem, "status"> & { status: "ok" | "error" | "pending" };
 
+/** Клиент PriceAPI. */
 export class PriceApiClient {
   private readonly apiKey: string;
   private readonly baseUrl: string;
@@ -210,9 +240,13 @@ export class PriceApiClient {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
 
-  /** @param apiKey the key from https://priceapi.ru/cabinet/keys (pa_...) */
+  /**
+   * Создаёт клиент.
+   * @param apiKey ключ из кабинета https://priceapi.ru/cabinet/keys (pa_...)
+   * @param options адрес, таймаут, ожидание
+   */
   constructor(apiKey: string, options: ClientOptions = {}) {
-    if (!apiKey || !apiKey.trim()) throw new Error("API key is required");
+    if (!apiKey || !apiKey.trim()) throw new Error("Нужен ключ API");
     this.apiKey = apiKey.trim();
     this.baseUrl = (options.baseUrl ?? "https://priceapi.ru").replace(/\/+$/, "");
     this.timeoutMs = options.timeoutMs ?? 300_000;
@@ -224,23 +258,27 @@ export class PriceApiClient {
   }
 
   /**
-   * Price, stock and details by a product page URL (POST /v1/price).
-   * @throws PageError 422: the page did not load or has no price (`partial` has title, stock, details)
-   * @throws PendingTimeoutError the page was still loading when the timeout ran out
-   * @throws PriceApiError any other error
+   * Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
+   * @param url ссылка на страницу товара
+   * @param options город, max_age, таймаут, отмена
+   * @throws PageError 422: страница не загрузилась или на ней нет цены (в `partial` — название, наличие, характеристики)
+   * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
+   * @throws PriceApiError любая другая ошибка
    */
   async price(url: string, options: PriceOptions = {}): Promise<Price> {
-    if (!url) throw new Error("URL is required");
+    if (!url) throw new Error("Нужна ссылка");
     return (await this.send("POST", "/v1/price",
       (wait) => ({ url, max_age: options.maxAge, wait, city: options.city }),
       this.deadline(options.timeoutMs), options.signal)) as Price;
   }
 
   /**
-   * Prices of many URLs (POST /v1/prices, by 100). Waits until no URL is pending, repeating the request
-   * only for the pending ones. Every URL comes back once, with status ok or error, in the order given
-   * (`url` is the normalized URL).
-   * @throws PendingTimeoutError some URLs were still loading; the finished ones are in `partialResults`
+   * Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
+   * pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
+   * в порядке запроса (`url` — нормализованная ссылка).
+   * @param urls ссылки на страницы товаров
+   * @param options город, max_age, таймаут, отмена
+   * @throws PendingTimeoutError часть страниц ещё грузилась; готовые ссылки — в `partialResults`
    */
   async prices(urls: string[], options: PriceOptions = {}): Promise<PricesItem[]> {
     const given = urls.filter((x) => !!x);
@@ -266,7 +304,7 @@ export class PriceApiClient {
         const pause = data.retry_after ? data.retry_after * 1000 : this.retryDelayMs;
         if (!(await this.pause(pause, deadline))) {
           result.push(...(order.filter((x) => x.status !== "pending") as PricesItem[]));
-          throw new PendingTimeoutError(`PriceAPI: ${pending.length} page(s) were still loading when the timeout ran out`, result);
+          throw new PendingTimeoutError(`PriceAPI: страниц ещё загружалось, когда истёк таймаут: ${pending.length}`, result);
         }
       }
       result.push(...(order as PricesItem[]));
@@ -274,37 +312,47 @@ export class PriceApiClient {
     return result;
   }
 
-  /** A page of a store's own search results (POST /v1/search). */
+  /**
+   * Страница результатов поиска магазина (POST /v1/search).
+   * @param site домен магазина, например wildberries.ru
+   * @param query что искать
+   * @param options страница, город, max_age, таймаут
+   */
   async search(site: string, query: string, options: ListOptions = {}): Promise<SearchResult> {
-    if (!site || !query) throw new Error("site and query are required");
+    if (!site || !query) throw new Error("Нужны сайт и текст запроса");
     return (await this.send("POST", "/v1/search",
       (wait) => ({ site, query, page: options.page, city: options.city, max_age: options.maxAge, wait }),
       this.deadline(options.timeoutMs), options.signal)) as SearchResult;
   }
 
-  /** A page of the products of a store's category by its link (POST /v1/category). */
+  /**
+   * Страница товаров категории магазина по её ссылке (POST /v1/category).
+   * @param url ссылка на категорию, как в браузере
+   * @param options страница, город, max_age, таймаут
+   */
   async category(url: string, options: ListOptions = {}): Promise<CategoryResult> {
-    if (!url) throw new Error("URL is required");
+    if (!url) throw new Error("Нужна ссылка");
     return (await this.send("POST", "/v1/category",
       (wait) => ({ url, page: options.page, city: options.city, max_age: options.maxAge, wait }),
       this.deadline(options.timeoutMs), options.signal)) as CategoryResult;
   }
 
-  /** Sites of search and categories, city keys (GET /v1/sites). Free. */
+  /** Сайты, где работают поиск и категории, и ключи городов (GET /v1/sites). Не тратит лимит. */
   async sites(): Promise<Sites> {
     return (await this.send("GET", "/v1/sites", null, this.deadline())) as Sites;
   }
 
-  /** The plan and the responses left this month (GET /v1/account). Free. */
+  /** Тариф и сколько ответов осталось в этом месяце (GET /v1/account). Не тратит лимит. */
   async account(): Promise<Account> {
     return (await this.send("GET", "/v1/account", null, this.deadline())) as Account;
   }
 
+  /** Момент, после которого ждать больше нельзя. */
   private deadline(timeoutMs?: number): number {
     return this.now() + (timeoutMs ?? this.timeoutMs);
   }
 
-  /** Waits unless the pause would go past the deadline; false then. */
+  /** Ждёт, если пауза не выйдет за срок; иначе возвращает false. */
   private async pause(ms: number, deadline: number): Promise<boolean> {
     ms = Math.max(0, ms);
     if (this.now() + ms >= deadline) return false;
@@ -312,16 +360,21 @@ export class PriceApiClient {
     return true;
   }
 
+  /** Растущая пауза после сбоя: 5, 10, 20, 30 секунд. */
   private backoff(failures: number): number {
     return Math.min(30_000, this.retryDelayMs * 2 ** Math.min(failures - 1, 5));
   }
 
+  /**
+   * Один вызов API со всем ожиданием: 202 — пауза retry_after и тот же запрос; 429 rate_limited, 5xx
+   * и сетевой сбой — пауза и повтор; 200 — разобранный JSON; всё остальное — исключение.
+   */
   private async send(method: "GET" | "POST", path: string, makeBody: ((wait: number) => object) | null,
     deadline: number, signal?: AbortSignal): Promise<unknown> {
     let failures = 0;
     for (;;) {
       const left = deadline - this.now();
-      if (left <= 0) throw new PendingTimeoutError("PriceAPI: the timeout ran out");
+      if (left <= 0) throw new PendingTimeoutError("PriceAPI: истёк таймаут");
       const wait = Math.max(0, Math.min(this.wait, 120, Math.floor(left / 1000)));
       const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}`, Accept: "application/json" };
       let body: string | undefined;
@@ -343,16 +396,16 @@ export class PriceApiClient {
         retryAfterHeader = response.headers.get("retry-after");
       } catch (e) {
         if (signal?.aborted) throw e;
-        // network failure or a hung connection: retry with a growing pause
+        // сетевой сбой или зависшее соединение: повтор с растущей паузой
         failures++;
         if (!(await this.pause(this.backoff(failures), deadline)))
-          throw new PendingTimeoutError(`PriceAPI: no answer before the timeout: ${(e as Error).message}`);
+          throw new PendingTimeoutError(`PriceAPI: нет ответа до истечения таймаута: ${(e as Error).message}`);
         continue;
       }
 
       const data = parse(text);
       if (status === 200) {
-        if (data === undefined) throw new PriceApiError(200, "invalid_answer", `PriceAPI: the answer is not JSON: ${short(text)}`);
+        if (data === undefined) throw new PriceApiError(200, "invalid_answer", `PriceAPI: ответ — не JSON: ${short(text)}`);
         return data;
       }
 
@@ -363,9 +416,9 @@ export class PriceApiClient {
         : retryAfterHeader !== null && !isNaN(Number(retryAfterHeader)) ? Number(retryAfterHeader) * 1000 : null;
 
       if (status === 202) {
-        // the page is still loading: wait as asked and repeat the same request
+        // страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
         if (!(await this.pause(retryAfterMs ?? this.retryDelayMs, deadline)))
-          throw new PendingTimeoutError("PriceAPI: the page was still loading when the timeout ran out");
+          throw new PendingTimeoutError("PriceAPI: страница ещё загружалась, когда истёк таймаут");
         continue;
       }
 
@@ -381,6 +434,7 @@ export class PriceApiClient {
   }
 }
 
+/** Разбирает JSON ответа; undefined, если это не JSON. */
 function parse(text: string): unknown {
   try {
     return text ? JSON.parse(text) : undefined;
@@ -389,10 +443,12 @@ function parse(text: string): unknown {
   }
 }
 
+/** Начало длинного ответа для сообщения об ошибке. */
 function short(text: string): string {
   return text.length > 300 ? text.slice(0, 300) + "..." : text;
 }
 
+/** Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице. */
 function toError(status: number, error: ErrorInfo, body: Record<string, unknown>, text: string, path: string): PriceApiError {
   const code = error.code || `http_${status}`;
   const message = `PriceAPI ${status} ${code}: ${error.message ?? short(text)}`;

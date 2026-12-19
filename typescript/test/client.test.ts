@@ -1,5 +1,5 @@
-// Tests against a fake fetch: nothing reaches priceapi.ru, and pauses only move a fake clock.
-// Run: npm test   (node --test, Node 22.18+ runs TypeScript as is)
+// Тесты на подменённом fetch: к priceapi.ru ничего не уходит, паузы только сдвигают поддельные часы.
+// Запуск: npm test (node --test; Node 22.18+ запускает TypeScript как есть)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PageError, PendingTimeoutError, PriceApiClient, PriceApiError } from "../src/index.ts";
@@ -11,8 +11,10 @@ const PRICE = {
   checked_at: "2026-10-31T20:15:04Z", cached: false,
 };
 
+/** Поддельный ответ сервера; status 0 — сетевой сбой. */
 type Answer = { status: number; body?: unknown; retryAfter?: number };
 
+/** Поддельный API: очередь ответов, записанные запросы, поддельные часы и клиент на них. */
 function fake() {
   const answers: Answer[] = [];
   const requests: { method: string; url: string; headers: Record<string, string>; body: any }[] = [];
@@ -21,7 +23,7 @@ function fake() {
   const fetchFn = (async (url: string, init: RequestInit) => {
     requests.push({ method: init.method!, url, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(init.body as string) : null });
     const a = answers.shift();
-    if (!a) throw new Error("no more fake answers");
+    if (!a) throw new Error("поддельные ответы кончились");
     if (a.status === 0) throw new TypeError("fetch failed");
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (a.retryAfter !== undefined) headers["retry-after"] = String(a.retryAfter);
@@ -33,7 +35,7 @@ function fake() {
   return { answers, requests, pauses, client };
 }
 
-test("price waits for pending and repeats the same request", async () => {
+test("цена: ждёт pending и повторяет тот же запрос", async () => {
   const f = fake();
   f.answers.push({ status: 202, body: { url: URL_, status: "pending", retry_after: 7 }, retryAfter: 7 });
   f.answers.push({ status: 202, body: { url: URL_, status: "pending", retry_after: 3 }, retryAfter: 3 });
@@ -55,14 +57,14 @@ test("price waits for pending and repeats the same request", async () => {
   }
 });
 
-test("pending past the timeout throws", async () => {
+test("pending дольше таймаута — ошибка timeout", async () => {
   const f = fake();
   for (let i = 0; i < 10; i++) f.answers.push({ status: 202, body: { status: "pending", retry_after: 10 }, retryAfter: 10 });
   await assert.rejects(f.client(25_000).price(URL_), (e: unknown) => e instanceof PendingTimeoutError && e.code === "timeout");
   assert.equal(f.requests.length, 3);
 });
 
-test("no price is a PageError with what was found", async () => {
+test("нет цены — PageError с тем, что нашлось на странице", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, price: null, in_stock: true, stock: "in_stock", title: "Price on request",
     details: { brand: "Acme" }, error: { code: "no_price", message: "No price", page_title: "Price on request" } } });
@@ -71,7 +73,7 @@ test("no price is a PageError with what was found", async () => {
   assert.equal(f.requests.length, 1);
 });
 
-test("errors are thrown at once", async () => {
+test("ошибки бросаются сразу, без повторов", async () => {
   for (const [status, code] of [[401, "invalid_key"], [402, "no_subscription"], [400, "invalid_url"], [429, "quota_exceeded"]] as const) {
     const f = fake();
     f.answers.push({ status, body: { error: { code, message: "m" } } });
@@ -82,7 +84,7 @@ test("errors are thrown at once", async () => {
   }
 });
 
-test("rate limit, server error and network failure are retried", async () => {
+test("лимит в минуту, ошибка сервера и сетевой сбой повторяются", async () => {
   const f = fake();
   f.answers.push({ status: 429, body: { error: { code: "rate_limited", message: "m" } }, retryAfter: 4 });
   f.answers.push({ status: 503, body: { error: { code: "unavailable", message: "m" } }, retryAfter: 6 });
@@ -96,7 +98,7 @@ test("rate limit, server error and network failure are retried", async () => {
   assert.deepEqual(f.pauses.slice(0, 2), [4000, 6000]);
 });
 
-test("prices repeat only the pending urls and keep the order", async () => {
+test("пакет: повторяются только ссылки в pending, порядок сохраняется", async () => {
   const f = fake();
   f.answers.push({ status: 200, body: { results: [
     { url: "https://a.ru/1", status: "ok", price: 100 },
@@ -115,7 +117,7 @@ test("prices repeat only the pending urls and keep the order", async () => {
   assert.deepEqual(f.requests[1].body.urls, ["https://b.ru/2"]);
 });
 
-test("prices still pending at the timeout give the finished ones", async () => {
+test("пакет: при таймауте отдаются готовые ссылки", async () => {
   const f = fake();
   for (let i = 0; i < 5; i++)
     f.answers.push({ status: 200, body: { results: [{ url: "https://a.ru/1", status: "ok", price: 1 }, { url: "https://b.ru/2", status: "pending" }], pending: 1, retry_after: 10 } });
@@ -123,7 +125,7 @@ test("prices still pending at the timeout give the finished ones", async () => {
     e instanceof PendingTimeoutError && e.partialResults?.length === 1 && e.partialResults[0].url === "https://a.ru/1");
 });
 
-test("prices are sent by 100", async () => {
+test("пакет отправляется частями по 100", async () => {
   const f = fake();
   const urls = Array.from({ length: 150 }, (_, i) => `https://a.ru/${i}`);
   for (const part of [urls.slice(0, 100), urls.slice(100)])
@@ -133,7 +135,7 @@ test("prices are sent by 100", async () => {
   assert.equal(f.requests.length, 2);
 });
 
-test("search waits for pending", async () => {
+test("поиск ждёт pending", async () => {
   const f = fake();
   f.answers.push({ status: 202, body: { site: "wildberries.ru", query: "ноутбук", page: 1, status: "pending", retry_after: 5 }, retryAfter: 5 });
   f.answers.push({ status: 200, body: { site: "wildberries.ru", query: "ноутбук", page: 1, total: 1000, cost: 1, cached: false,
@@ -144,14 +146,14 @@ test("search waits for pending", async () => {
   assert.equal(f.requests.length, 2);
 });
 
-test("category failure is a plain error", async () => {
+test("ошибка категории — обычная PriceApiError", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { site: "dns-shop.ru", url: "https://www.dns-shop.ru/catalog/x/", error: { code: "no_products", message: "m" } } });
   await assert.rejects(f.client().category("https://www.dns-shop.ru/catalog/x/"), (e: unknown) =>
     e instanceof PriceApiError && !(e instanceof PageError) && e.code === "no_products");
 });
 
-test("account", async () => {
+test("аккаунт", async () => {
   const f = fake();
   f.answers.push({ status: 200, body: { plan: "trial", active: true, requests_left: 990 } });
   const account = await f.client().account();

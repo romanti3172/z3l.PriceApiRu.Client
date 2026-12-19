@@ -1,7 +1,7 @@
 {
   "name": "z3l-priceapiru-client",
   "version": "1.0.0",
-  "description": "Client for PriceAPI (priceapi.ru): price, stock and details of a product by its URL; waits for pending pages by itself",
+  "description": "Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке; сам дожидается загрузки страницы",
   "keywords": ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"],
   "homepage": "https://priceapi.ru/docs",
   "repository": {

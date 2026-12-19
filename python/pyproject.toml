@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "z3l-priceapiru-client"
 version = "1.0.0"
-description = "Client for PriceAPI (priceapi.ru): price, stock and details of a product by its URL; waits for pending pages by itself"
+description = "Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке; сам дожидается загрузки страницы"
 readme = "README.md"
 requires-python = ">=3.8"
 license = "MIT"

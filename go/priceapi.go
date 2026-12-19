@@ -1,10 +1,10 @@
-// Package priceapi is a client of PriceAPI (priceapi.ru): price, stock and details of a product
-// by its page URL.
+// Package priceapi — клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара
+// по ссылке на его страницу.
 //
-// Every method waits for pages that are still loading (HTTP 202 / status "pending"): it sleeps
-// retry_after seconds and repeats the same request until the answer is ready or the overall
-// timeout (or the context) runs out. Rate limits (429 rate_limited), 5xx and network failures are
-// retried with a pause too; any other error is returned at once as *Error.
+// Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
+// спит retry_after секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
+// общий таймаут (или контекст). Превышение лимита в минуту (429 rate_limited), ответы 5xx и сетевые
+// сбои тоже повторяются с паузой; остальные ошибки сразу возвращаются как *Error.
 package priceapi
 
 import (
@@ -21,62 +21,62 @@ import (
 	"time"
 )
 
-// MaxBatch is how many URLs the API takes in one /v1/prices request; longer lists are sent in parts.
+// MaxBatch — сколько ссылок API принимает в одном запросе /v1/prices; длинные списки отправляются частями.
 const MaxBatch = 100
 
-// DefaultBaseURL is the Russian site; use https://urltoprice.com for the international one.
+// DefaultBaseURL — адрес API по умолчанию; для международного сайта — https://urltoprice.com.
 const DefaultBaseURL = "https://priceapi.ru"
 
-// Spec is one characteristic of a product.
+// Spec — одна характеристика товара.
 type Spec struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
-// Table is a table of sizes or models of a product.
+// Table — таблица размеров или моделей со страницы товара.
 type Table struct {
 	Title   *string    `json:"title"`
 	Columns []string   `json:"columns"`
 	Rows    [][]string `json:"rows"`
 }
 
-// Details is what the page tells about the product; any field may be empty.
+// Details — что страница сообщает о товаре; любое поле может быть пустым.
 type Details struct {
 	Image       *string  `json:"image"`
 	Images      []string `json:"images"`
 	Description *string  `json:"description"`
 	Brand       *string  `json:"brand"`
-	MPN         *string  `json:"mpn"` // the maker's part number
-	SKU         *string  `json:"sku"` // the store's own article number
+	MPN         *string  `json:"mpn"` // артикул производителя
+	SKU         *string  `json:"sku"` // артикул магазина
 	Specs       []Spec   `json:"specs"`
-	Categories  []string `json:"categories"` // from the breadcrumb, the widest first
+	Categories  []string `json:"categories"` // из «хлебных крошек», от самой широкой
 	Tables      []Table  `json:"tables"`
 }
 
-// Price is the answer of /v1/price.
+// Price — ответ /v1/price: цена товара по ссылке.
 type Price struct {
 	URL       string     `json:"url"`
-	Price     *float64   `json:"price"`     // nil if out of stock and no price shown
-	OldPrice  *float64   `json:"old_price"` // the crossed out price, nil when there is none
-	Currency  *string    `json:"currency"`  // ISO 4217
-	InStock   *bool      `json:"in_stock"`
-	Stock     string     `json:"stock"` // in_stock, on_order, in_transit, out_of_stock, unknown
+	Price     *float64   `json:"price"`     // nil, если товара нет и цена не показана
+	OldPrice  *float64   `json:"old_price"` // зачёркнутая цена до скидки, nil, если её нет
+	Currency  *string    `json:"currency"`  // код валюты ISO 4217
+	InStock   *bool      `json:"in_stock"`  // можно ли купить; nil — страница не сообщает
+	Stock     string     `json:"stock"`     // in_stock, on_order, in_transit, out_of_stock, unknown
 	Title     *string    `json:"title"`
 	Details   *Details   `json:"details"`
-	Source    string     `json:"source"` // jsonld, microdata, meta, site, vision
+	Source    string     `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision
 	City      *string    `json:"city"`
 	CheckedAt *time.Time `json:"checked_at"`
 	Cached    bool       `json:"cached"`
 }
 
-// ErrorInfo is the error object of an answer.
+// ErrorInfo — описание ошибки из ответа API.
 type ErrorInfo struct {
 	Code      string  `json:"code"`
 	Message   string  `json:"message"`
 	PageTitle *string `json:"page_title"`
 }
 
-// PricesItem is one URL of /v1/prices: status "ok" carries the price fields, "error" carries Error.
+// PricesItem — одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле Error.
 type PricesItem struct {
 	URL       string     `json:"url"`
 	Status    string     `json:"status"`
@@ -94,7 +94,7 @@ type PricesItem struct {
 	Cached    bool       `json:"cached"`
 }
 
-// SearchItem is a product on a page of search results or of a category.
+// SearchItem — товар на странице поиска или категории; Price — цена из карточки в выдаче.
 type SearchItem struct {
 	URL      string   `json:"url"`
 	Title    *string  `json:"title"`
@@ -109,7 +109,7 @@ type SearchItem struct {
 	Seller   *string  `json:"seller"`
 }
 
-// SearchResult is the answer of /v1/search.
+// SearchResult — ответ /v1/search: страница результатов поиска магазина.
 type SearchResult struct {
 	Site      string       `json:"site"`
 	Query     string       `json:"query"`
@@ -122,7 +122,7 @@ type SearchResult struct {
 	Cached    bool         `json:"cached"`
 }
 
-// CategoryResult is the answer of /v1/category.
+// CategoryResult — ответ /v1/category: страница товаров категории.
 type CategoryResult struct {
 	Site      string       `json:"site"`
 	URL       string       `json:"url"`
@@ -135,7 +135,7 @@ type CategoryResult struct {
 	Cached    bool         `json:"cached"`
 }
 
-// Sites is the answer of /v1/sites.
+// Sites — ответ /v1/sites: где работают поиск и категории, ключи городов.
 type Sites struct {
 	Categories []string `json:"categories"`
 	Search     []string `json:"search"`
@@ -146,7 +146,7 @@ type Sites struct {
 	CitySites []string `json:"city_sites"`
 }
 
-// Account is the answer of /v1/account.
+// Account — ответ /v1/account: тариф и остаток лимита.
 type Account struct {
 	Plan          *string    `json:"plan"`
 	Active        bool       `json:"active"`
@@ -159,44 +159,47 @@ type Account struct {
 	PerMinute     int        `json:"per_minute"`
 }
 
-// Error is an error answer of the API (4xx/5xx) or a failure to get one.
+// Error — ошибка API (ответ 4xx/5xx) или не удалось получить ответ.
 type Error struct {
-	Status  int    // HTTP status; 0 when no answer came
-	Code    string // invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
+	Status  int    // HTTP-код ответа; 0, если ответа не было
+	Code    string // код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
 	Message string
-	Body    []byte // the raw error answer
-	// Partial is set for a 422 of /v1/price on a page that loaded without a price: title, stock, details.
+	Body    []byte // ответ с ошибкой как есть
+	// Partial — при 422 от /v1/price на странице без цены: название, наличие, характеристики.
 	Partial *Price
-	// PartialResults is set for a timeout of Prices: the URLs that did finish (ok or error).
+	// PartialResults — при таймауте Prices: готовые ссылки (ok или error).
 	PartialResults []PricesItem
 	err            error
 }
 
+// Error возвращает текст ошибки.
 func (e *Error) Error() string { return e.Message }
+
+// Unwrap возвращает исходную ошибку (сетевую и т. п.).
 func (e *Error) Unwrap() error { return e.err }
 
-// IsTimeout says the overall timeout ran out while the page was still loading.
+// IsTimeout сообщает, что общий таймаут истёк, а страница ещё грузилась.
 func (e *Error) IsTimeout() bool { return e.Code == "timeout" }
 
-// Options of the client; the zero value is fine.
+// Options — настройки клиента; нулевое значение подходит.
 type Options struct {
-	BaseURL    string        // DefaultBaseURL if empty
-	Timeout    time.Duration // overall time for one call, waits and retries included; 5 minutes if 0
-	Wait       int           // seconds the server holds one request waiting for the page, 0..120; 60 if 0
-	RetryDelay time.Duration // pause before a retry when the API does not say how long; 5 s if 0
-	HTTPClient *http.Client  // http.DefaultClient if nil
+	BaseURL    string        // адрес API; DefaultBaseURL, если пусто
+	Timeout    time.Duration // сколько всего длится вызов, с ожиданием и повторами; 5 минут, если 0
+	Wait       int           // сколько секунд сервер держит один запрос, ожидая страницу, 0..120; 60, если 0
+	RetryDelay time.Duration // пауза перед повтором, если API не сказал, сколько ждать; 5 с, если 0
+	HTTPClient *http.Client  // HTTP-клиент; http.DefaultClient, если nil
 
-	sleep func(ctx context.Context, d time.Duration) error
-	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error // пауза; подменяется в тестах
+	now   func() time.Time                                 // часы; подменяются в тестах
 }
 
-// Client of PriceAPI. It is safe for concurrent use.
+// Client — клиент PriceAPI. Можно использовать из нескольких горутин.
 type Client struct {
 	apiKey string
 	o      Options
 }
 
-// New makes a client with the key from https://priceapi.ru/cabinet/keys (pa_...).
+// New создаёт клиент с ключом из кабинета https://priceapi.ru/cabinet/keys (pa_...).
 func New(apiKey string, options *Options) *Client {
 	o := Options{}
 	if options != nil {
@@ -236,23 +239,23 @@ func New(apiKey string, options *Options) *Client {
 	return &Client{apiKey: strings.TrimSpace(apiKey), o: o}
 }
 
-// PriceOptions are the parameters of Price and Prices.
+// PriceOptions — параметры Price и Prices.
 type PriceOptions struct {
-	MaxAge  int           // seconds a stored result counts as fresh (300..604800); server default if 0
-	City    string        // city key, see Sites
-	Timeout time.Duration // overall time of this call; the client's Timeout if 0
+	MaxAge  int           // сколько секунд сохранённый ответ считается свежим (300..604800); 0 — как на сервере
+	City    string        // ключ города, см. Sites
+	Timeout time.Duration // сколько всего ждать этот вызов; 0 — Timeout клиента
 }
 
-// ListOptions are the parameters of Search and Category.
+// ListOptions — параметры Search и Category.
 type ListOptions struct {
-	Page    int // 1..50
-	MaxAge  int // seconds a stored page counts as fresh (60..3600)
+	Page    int // номер страницы, 1..50
+	MaxAge  int // сколько секунд сохранённая страница считается свежей (60..3600)
 	City    string
 	Timeout time.Duration
 }
 
-// Price returns price, stock and details by a product page URL (POST /v1/price).
-// A page that did not load or has no price is an *Error with Status 422 (Partial has what was found).
+// Price возвращает цену, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
+// Страница, которая не загрузилась или где нет цены, — *Error со Status 422 (в Partial — что нашлось).
 func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Price, error) {
 	if opt == nil {
 		opt = &PriceOptions{}
@@ -267,9 +270,9 @@ func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Pri
 	return &p, nil
 }
 
-// Prices returns the prices of many URLs (POST /v1/prices, by 100). It waits until no URL is pending,
-// repeating the request only for the pending ones. Every URL comes back once, with status ok or error,
-// in the order given (URL is the normalized URL). On a timeout the finished ones are in Error.PartialResults.
+// Prices возвращает цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется
+// ссылок в статусе pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом
+// ok или error, в порядке запроса (URL — нормализованная ссылка). При таймауте готовые — в Error.PartialResults.
 func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) ([]PricesItem, error) {
 	if opt == nil {
 		opt = &PriceOptions{}
@@ -301,6 +304,7 @@ func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) (
 			if first {
 				order, first = answer.Results, false
 			} else {
+				// подставляем готовые ответы на место ссылок, которые ждали
 				done := map[string]PricesItem{}
 				for _, it := range answer.Results {
 					if _, ok := done[it.URL]; !ok {
@@ -339,7 +343,7 @@ func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) (
 					}
 				}
 				return nil, &Error{Code: "timeout", PartialResults: result,
-					Message: fmt.Sprintf("PriceAPI: %d page(s) were still loading when the timeout ran out", len(pending))}
+					Message: fmt.Sprintf("PriceAPI: страниц ещё загружалось, когда истёк таймаут: %d", len(pending))}
 			}
 		}
 		result = append(result, order...)
@@ -347,7 +351,7 @@ func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) (
 	return result, nil
 }
 
-// Search returns a page of a store's own search results (POST /v1/search).
+// Search возвращает страницу результатов поиска магазина (POST /v1/search); site — домен, например wildberries.ru.
 func (c *Client) Search(ctx context.Context, site, query string, opt *ListOptions) (*SearchResult, error) {
 	if opt == nil {
 		opt = &ListOptions{}
@@ -362,7 +366,7 @@ func (c *Client) Search(ctx context.Context, site, query string, opt *ListOption
 	return &r, nil
 }
 
-// Category returns a page of the products of a store's category by its link (POST /v1/category).
+// Category возвращает страницу товаров категории магазина по её ссылке (POST /v1/category).
 func (c *Client) Category(ctx context.Context, url string, opt *ListOptions) (*CategoryResult, error) {
 	if opt == nil {
 		opt = &ListOptions{}
@@ -377,7 +381,7 @@ func (c *Client) Category(ctx context.Context, url string, opt *ListOptions) (*C
 	return &r, nil
 }
 
-// Sites returns the sites of search and categories and the city keys (GET /v1/sites). Free.
+// Sites возвращает сайты, где работают поиск и категории, и ключи городов (GET /v1/sites). Не тратит лимит.
 func (c *Client) Sites(ctx context.Context) (*Sites, error) {
 	var s Sites
 	if err := c.send(ctx, http.MethodGet, "/v1/sites", nil, c.deadline(0), &s); err != nil {
@@ -386,7 +390,7 @@ func (c *Client) Sites(ctx context.Context) (*Sites, error) {
 	return &s, nil
 }
 
-// Account returns the plan and the responses left this month (GET /v1/account). Free.
+// Account возвращает тариф и сколько ответов осталось в этом месяце (GET /v1/account). Не тратит лимит.
 func (c *Client) Account(ctx context.Context) (*Account, error) {
 	var a Account
 	if err := c.send(ctx, http.MethodGet, "/v1/account", nil, c.deadline(0), &a); err != nil {
@@ -395,6 +399,7 @@ func (c *Client) Account(ctx context.Context) (*Account, error) {
 	return &a, nil
 }
 
+// omit убирает нулевое число из тела запроса.
 func omit(v int) any {
 	if v == 0 {
 		return nil
@@ -402,6 +407,7 @@ func omit(v int) any {
 	return v
 }
 
+// omitS убирает пустую строку из тела запроса.
 func omitS(v string) any {
 	if v == "" {
 		return nil
@@ -409,8 +415,10 @@ func omitS(v string) any {
 	return v
 }
 
+// seconds переводит секунды в time.Duration.
 func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
+// deadline — момент, после которого ждать больше нельзя.
 func (c *Client) deadline(timeout time.Duration) time.Time {
 	if timeout <= 0 {
 		timeout = c.o.Timeout
@@ -418,7 +426,7 @@ func (c *Client) deadline(timeout time.Duration) time.Time {
 	return c.o.now().Add(timeout)
 }
 
-// pause sleeps unless the pause would go past the deadline: false then.
+// pause спит, если пауза не выйдет за срок; иначе возвращает false.
 func (c *Client) pause(ctx context.Context, d time.Duration, deadline time.Time) (bool, error) {
 	if d < 0 {
 		d = 0
@@ -429,17 +437,20 @@ func (c *Client) pause(ctx context.Context, d time.Duration, deadline time.Time)
 	return true, c.o.sleep(ctx, d)
 }
 
+// backoff — растущая пауза после сбоя: 5, 10, 20, 30 секунд.
 func (c *Client) backoff(failures int) time.Duration {
 	d := float64(c.o.RetryDelay) * math.Pow(2, float64(min(failures-1, 5)))
 	return time.Duration(math.Min(d, float64(30*time.Second)))
 }
 
+// send — один вызов API со всем ожиданием: 202 — пауза retry_after и тот же запрос; 429 rate_limited,
+// 5xx и сетевой сбой — пауза и повтор; 200 — разобранный JSON в out; всё остальное — *Error.
 func (c *Client) send(ctx context.Context, method, path string, makeBody func(wait int) any, deadline time.Time, out any) error {
 	failures := 0
 	for {
 		left := deadline.Sub(c.o.now())
 		if left <= 0 {
-			return &Error{Code: "timeout", Message: "PriceAPI: the timeout ran out"}
+			return &Error{Code: "timeout", Message: "PriceAPI: истёк таймаут"}
 		}
 		wait := max(0, min(c.o.Wait, 120, int(left/time.Second)))
 
@@ -481,14 +492,14 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// network failure or a hung connection: retry with a growing pause
+			// сетевой сбой или зависшее соединение: повтор с растущей паузой
 			failures++
 			ok, perr := c.pause(ctx, c.backoff(failures), deadline)
 			if perr != nil {
 				return perr
 			}
 			if !ok {
-				return &Error{Code: "timeout", Message: "PriceAPI: no answer before the timeout: " + err.Error(), err: err}
+				return &Error{Code: "timeout", Message: "PriceAPI: нет ответа до истечения таймаута: " + err.Error(), err: err}
 			}
 			continue
 		}
@@ -496,7 +507,7 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 		status := resp.StatusCode
 		if status == http.StatusOK {
 			if err := json.Unmarshal(text, out); err != nil {
-				return &Error{Status: 200, Code: "invalid_answer", Message: "PriceAPI: the answer is not the expected JSON: " + short(text), Body: text, err: err}
+				return &Error{Status: 200, Code: "invalid_answer", Message: "PriceAPI: ответ — не тот JSON, что ожидался: " + short(text), Body: text, err: err}
 			}
 			return nil
 		}
@@ -520,7 +531,7 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 		}
 
 		if status == http.StatusAccepted {
-			// the page is still loading: wait as asked and repeat the same request
+			// страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
 			pause := c.o.RetryDelay
 			if retryAfter != nil {
 				pause = *retryAfter
@@ -530,12 +541,13 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 				return err
 			}
 			if !ok {
-				return &Error{Code: "timeout", Message: "PriceAPI: the page was still loading when the timeout ran out"}
+				return &Error{Code: "timeout", Message: "PriceAPI: страница ещё загружалась, когда истёк таймаут"}
 			}
 			continue
 		}
 
 		if status == http.StatusTooManyRequests && info.Code == "rate_limited" || status >= 500 {
+			// лимит в минуту или временная ошибка сервера: пауза и повтор
 			failures++
 			pause := c.backoff(failures)
 			if retryAfter != nil {
@@ -556,6 +568,7 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 	}
 }
 
+// makeError — ошибка по ответу; для 422 цены — с тем, что нашлось на странице.
 func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 	code := info.Code
 	if code == "" {
@@ -575,6 +588,7 @@ func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 	return e
 }
 
+// short — начало длинного ответа для сообщения об ошибке.
 func short(b []byte) string {
 	s := string(b)
 	if len([]rune(s)) > 300 {
@@ -583,7 +597,7 @@ func short(b []byte) string {
 	return s
 }
 
-// AsError returns the *Error inside err, if any.
+// AsError достаёт *Error из err, если он там есть.
 func AsError(err error) (*Error, bool) {
 	var e *Error
 	ok := errors.As(err, &e)

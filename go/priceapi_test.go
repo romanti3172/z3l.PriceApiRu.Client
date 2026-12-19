@@ -1,7 +1,7 @@
 package priceapi
 
-// Tests against a local httptest server: nothing reaches priceapi.ru, and sleeps only move a fake clock.
-// Run: go test ./...
+// Тесты на локальном httptest-сервере: к priceapi.ru ничего не уходит, паузы только сдвигают поддельные часы.
+// Запуск: go test ./...
 
 import (
 	"context"
@@ -24,18 +24,21 @@ var priceJSON = map[string]any{
 	"source": "jsonld", "city": nil, "checked_at": "2026-10-31T20:15:04Z", "cached": false,
 }
 
+// answer — поддельный ответ сервера.
 type answer struct {
 	status     int
 	body       any
 	retryAfter int
-	drop       bool // close the connection without an answer
+	drop       bool // закрыть соединение без ответа
 }
 
+// request — записанный запрос клиента.
 type request struct {
 	method, path, auth string
 	body               map[string]any
 }
 
+// fake — поддельный API: очередь ответов, записанные запросы, поддельные часы.
 type fake struct {
 	t        *testing.T
 	mu       sync.Mutex
@@ -46,6 +49,7 @@ type fake struct {
 	server   *httptest.Server
 }
 
+// newFake запускает поддельный API на httptest-сервере.
 func newFake(t *testing.T) *fake {
 	f := &fake{t: t, now: time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -56,7 +60,7 @@ func newFake(t *testing.T) *fake {
 		_ = json.Unmarshal(raw, &body)
 		f.requests = append(f.requests, request{r.Method, r.URL.Path, r.Header.Get("Authorization"), body})
 		if len(f.answers) == 0 {
-			t.Error("no more fake answers")
+			t.Error("поддельные ответы кончились")
 			w.WriteHeader(500)
 			return
 		}
@@ -78,19 +82,26 @@ func newFake(t *testing.T) *fake {
 	return f
 }
 
+// add добавляет ответ в очередь.
 func (f *fake) add(status int, body any, retryAfter int) {
 	f.answers = append(f.answers, answer{status: status, body: body, retryAfter: retryAfter})
 }
 
+// client — клиент, который ходит в поддельный API и спит по поддельным часам.
 func (f *fake) client(timeout time.Duration) *Client {
 	return New("pa_test", &Options{
 		BaseURL: f.server.URL,
 		Timeout: timeout,
-		sleep:   func(_ context.Context, d time.Duration) error { f.pauses = append(f.pauses, d); f.now = f.now.Add(d); return nil },
-		now:     func() time.Time { return f.now },
+		sleep: func(_ context.Context, d time.Duration) error {
+			f.pauses = append(f.pauses, d)
+			f.now = f.now.Add(d)
+			return nil
+		},
+		now: func() time.Time { return f.now },
 	})
 }
 
+// secs переводит секунды в список time.Duration.
 func secs(s ...int) []time.Duration {
 	var r []time.Duration
 	for _, x := range s {
@@ -99,6 +110,7 @@ func secs(s ...int) []time.Duration {
 	return r
 }
 
+// TestPriceWaitsForPendingAndRepeatsTheSameRequest проверяет: цена: ждёт pending и повторяет тот же запрос.
 func TestPriceWaitsForPendingAndRepeatsTheSameRequest(t *testing.T) {
 	f := newFake(t)
 	f.add(202, map[string]any{"url": testURL, "status": "pending", "retry_after": 7}, 7)
@@ -129,6 +141,7 @@ func TestPriceWaitsForPendingAndRepeatsTheSameRequest(t *testing.T) {
 	}
 }
 
+// TestPendingPastTheTimeoutIsATimeout проверяет: pending дольше таймаута — ошибка timeout.
 func TestPendingPastTheTimeoutIsATimeout(t *testing.T) {
 	f := newFake(t)
 	for i := 0; i < 10; i++ {
@@ -143,6 +156,7 @@ func TestPendingPastTheTimeoutIsATimeout(t *testing.T) {
 	}
 }
 
+// TestNoPriceIsAnErrorWithWhatWasFound проверяет: нет цены — ошибка с тем, что нашлось на странице.
 func TestNoPriceIsAnErrorWithWhatWasFound(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "price": nil, "in_stock": true, "stock": "in_stock", "title": "Price on request",
@@ -159,6 +173,7 @@ func TestNoPriceIsAnErrorWithWhatWasFound(t *testing.T) {
 	}
 }
 
+// TestErrorsAreReturnedAtOnce проверяет: ошибки возвращаются сразу, без повторов.
 func TestErrorsAreReturnedAtOnce(t *testing.T) {
 	for _, c := range []struct {
 		status int
@@ -177,6 +192,7 @@ func TestErrorsAreReturnedAtOnce(t *testing.T) {
 	}
 }
 
+// TestRateLimitServerErrorAndNetworkFailureAreRetried проверяет: лимит в минуту, ошибка сервера и сетевой сбой повторяются.
 func TestRateLimitServerErrorAndNetworkFailureAreRetried(t *testing.T) {
 	f := newFake(t)
 	f.add(429, map[string]any{"error": map[string]any{"code": "rate_limited", "message": "m"}}, 4)
@@ -193,6 +209,7 @@ func TestRateLimitServerErrorAndNetworkFailureAreRetried(t *testing.T) {
 	}
 }
 
+// TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder проверяет: пакет: повторяются только ссылки в pending, порядок сохраняется.
 func TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"results": []any{
@@ -220,6 +237,7 @@ func TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder(t *testing.T) {
 	}
 }
 
+// TestPricesStillPendingAtTheTimeoutGiveTheFinishedOnes проверяет: пакет: при таймауте отдаются готовые ссылки.
 func TestPricesStillPendingAtTheTimeoutGiveTheFinishedOnes(t *testing.T) {
 	f := newFake(t)
 	for i := 0; i < 5; i++ {
@@ -235,6 +253,7 @@ func TestPricesStillPendingAtTheTimeoutGiveTheFinishedOnes(t *testing.T) {
 	}
 }
 
+// TestPricesAreSentBy100 проверяет: пакет отправляется частями по 100.
 func TestPricesAreSentBy100(t *testing.T) {
 	f := newFake(t)
 	var urls []string
@@ -257,6 +276,7 @@ func TestPricesAreSentBy100(t *testing.T) {
 	}
 }
 
+// TestSearchWaitsForPending проверяет: поиск ждёт pending.
 func TestSearchWaitsForPending(t *testing.T) {
 	f := newFake(t)
 	f.add(202, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
@@ -271,6 +291,7 @@ func TestSearchWaitsForPending(t *testing.T) {
 	}
 }
 
+// TestCategoryFailureHasNoPartial проверяет: ошибка категории — без полей страницы.
 func TestCategoryFailureHasNoPartial(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"site": "dns-shop.ru", "url": "https://www.dns-shop.ru/catalog/x/", "error": map[string]any{"code": "no_products", "message": "m"}}, 0)
@@ -281,6 +302,7 @@ func TestCategoryFailureHasNoPartial(t *testing.T) {
 	}
 }
 
+// TestAccount проверяет: аккаунт.
 func TestAccount(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"plan": "trial", "active": true, "requests_left": 990}, 0)

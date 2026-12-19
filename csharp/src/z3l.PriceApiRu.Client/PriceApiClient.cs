@@ -12,30 +12,33 @@ using System.Threading.Tasks;
 
 namespace z3l.PriceApiRu.Client;
 
+/// <summary>Настройки клиента; значения по умолчанию подходят для большинства случаев.</summary>
 public sealed class PriceApiClientOptions
 {
-    /// <summary>https://priceapi.ru by default; https://urltoprice.com for the international site.</summary>
+    /// <summary>Адрес API: по умолчанию https://priceapi.ru, для международного сайта — https://urltoprice.com.</summary>
     public string BaseUrl { get; set; } = "https://priceapi.ru";
-    /// <summary>Overall time for one call, waiting for pending pages and retries included. Default 5 minutes.</summary>
+    /// <summary>Сколько всего длится один вызов, с ожиданием загрузки страниц и повторами. По умолчанию 5 минут.</summary>
     public TimeSpan Timeout { get; set; } = TimeSpan.FromMinutes(5);
-    /// <summary>How many seconds the server holds one request waiting for the page (0..120, default 60).</summary>
+    /// <summary>Сколько секунд сервер держит один запрос, ожидая загрузки страницы (0..120, по умолчанию 60).</summary>
     public int Wait { get; set; } = 60;
-    /// <summary>Pause before a retry when the API does not say how long to wait. Default 5 seconds.</summary>
+    /// <summary>Пауза перед повтором, если API не сказал, сколько ждать. По умолчанию 5 секунд.</summary>
     public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Пауза; подменяется в тестах.</summary>
     internal Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = (d, ct) => Task.Delay(d, ct);
+    /// <summary>Текущее время; подменяется в тестах.</summary>
     internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
 }
 
 /// <summary>
-/// Client of PriceAPI. Every method waits for pages that are still loading (202 / status pending):
-/// it pauses for retry_after seconds and repeats the same request until the answer is ready or
-/// the overall timeout runs out. Rate limits (429 rate_limited), 5xx and network failures are retried
-/// with a pause too; other errors are thrown at once as <see cref="PriceApiException"/>.
+/// Клиент PriceAPI. Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status pending),
+/// клиент ждёт retry_after секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
+/// общий таймаут. Превышение лимита в минуту (429 rate_limited), ответы 5xx и сетевые сбои тоже
+/// повторяются с паузой; остальные ошибки сразу бросаются как <see cref="PriceApiException"/>.
 /// </summary>
 public sealed class PriceApiClient : IDisposable
 {
-    /// <summary>The API takes up to 100 URLs in one /v1/prices request; longer lists are sent in parts.</summary>
+    /// <summary>Сколько ссылок API принимает в одном запросе /v1/prices; длинные списки отправляются частями.</summary>
     public const int MaxBatch = 100;
 
     static readonly JsonSerializerOptions Json = new()
@@ -51,12 +54,13 @@ public sealed class PriceApiClient : IDisposable
     readonly PriceApiClientOptions options;
     readonly string baseUrl;
 
-    /// <param name="apiKey">The key from https://priceapi.ru/cabinet/keys (pa_...).</param>
-    /// <param name="options">Base URL, timeout and waits; defaults are fine.</param>
-    /// <param name="httpClient">Your own HttpClient (IHttpClientFactory and so on); its Timeout is not used.</param>
+    /// <summary>Создаёт клиент.</summary>
+    /// <param name="apiKey">Ключ из кабинета https://priceapi.ru/cabinet/keys (pa_...).</param>
+    /// <param name="options">Адрес, таймаут и ожидание; значения по умолчанию подходят.</param>
+    /// <param name="httpClient">Свой HttpClient (например, из IHttpClientFactory); его Timeout не используется.</param>
     public PriceApiClient(string apiKey, PriceApiClientOptions? options = null, HttpClient? httpClient = null)
     {
-        if (string.IsNullOrWhiteSpace(apiKey)) throw new ArgumentException("API key is required", nameof(apiKey));
+        if (string.IsNullOrWhiteSpace(apiKey)) throw new ArgumentException("Нужен ключ API", nameof(apiKey));
         this.apiKey = apiKey.Trim();
         this.options = options ?? new PriceApiClientOptions();
         baseUrl = this.options.BaseUrl.TrimEnd('/');
@@ -65,13 +69,16 @@ public sealed class PriceApiClient : IDisposable
         if (ownsHttp) http.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
     }
 
-    /// <summary>Price, stock and details of a product by its page URL (POST /v1/price).</summary>
-    /// <exception cref="PriceApiPageException">422: the page did not load or has no price.</exception>
-    /// <exception cref="PriceApiTimeoutException">The page was still loading when the timeout ran out.</exception>
-    /// <exception cref="PriceApiException">Any other error: invalid_key, no_subscription, quota_exceeded, invalid_url...</exception>
+    /// <summary>Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).</summary>
+    /// <param name="url">Ссылка на страницу товара.</param>
+    /// <param name="options">Город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет цены.</exception>
+    /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
+    /// <exception cref="PriceApiException">Любая другая ошибка: invalid_key, no_subscription, quota_exceeded, invalid_url...</exception>
     public async Task<PriceResult> GetPriceAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("URL is required", nameof(url));
+        if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("Нужна ссылка", nameof(url));
         var deadline = Deadline(options?.Timeout);
         var body = await SendAsync(HttpMethod.Post, "/v1/price",
             wait => new { url, max_age = options?.MaxAge, wait, city = options?.City },
@@ -80,11 +87,14 @@ public sealed class PriceApiClient : IDisposable
     }
 
     /// <summary>
-    /// Prices of many URLs (POST /v1/prices, by 100). Waits until no URL is pending, repeating the request
-    /// only for the pending ones. Every URL comes back once, with status ok or error, in the order given
-    /// (the same URL twice is answered once; <see cref="PricesItem.Url"/> is the normalized URL).
+    /// Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
+    /// pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
+    /// в порядке запроса (одинаковые ссылки — один раз; <see cref="PricesItem.Url"/> — нормализованная ссылка).
     /// </summary>
-    /// <exception cref="PriceApiTimeoutException">Some URLs were still loading; the finished ones are in PartialResults.</exception>
+    /// <param name="urls">Ссылки на страницы товаров.</param>
+    /// <param name="options">Город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <exception cref="PriceApiTimeoutException">Часть страниц ещё грузилась; готовые ссылки — в PartialResults.</exception>
     public async Task<IReadOnlyList<PricesItem>> GetPricesAsync(IEnumerable<string> urls, PriceOptions? options = null, CancellationToken cancellationToken = default)
     {
         var list = (urls ?? throw new ArgumentNullException(nameof(urls))).Where(x => !string.IsNullOrWhiteSpace(x)).ToList();
@@ -116,7 +126,7 @@ public sealed class PriceApiClient : IDisposable
                 {
                     all.AddRange(order.Where(x => x.Status != "pending"));
                     throw new PriceApiTimeoutException(
-                        $"PriceAPI: {pending.Count} page(s) were still loading when the timeout ran out", all);
+                        $"PriceAPI: страниц ещё загружалось, когда истёк таймаут: {pending.Count}", all);
                 }
             }
             all.AddRange(order);
@@ -124,45 +134,54 @@ public sealed class PriceApiClient : IDisposable
         return all;
     }
 
-    /// <summary>A page of a store's own search results (POST /v1/search).</summary>
+    /// <summary>Страница результатов поиска магазина (POST /v1/search).</summary>
+    /// <param name="site">Домен магазина, например wildberries.ru.</param>
+    /// <param name="query">Что искать.</param>
+    /// <param name="options">Страница, город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
     public async Task<SearchResult> SearchAsync(string site, string query, ListOptions? options = null, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(site)) throw new ArgumentException("Site is required", nameof(site));
-        if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Query is required", nameof(query));
+        if (string.IsNullOrWhiteSpace(site)) throw new ArgumentException("Нужен сайт", nameof(site));
+        if (string.IsNullOrWhiteSpace(query)) throw new ArgumentException("Нужен текст запроса", nameof(query));
         var body = await SendAsync(HttpMethod.Post, "/v1/search",
             wait => new { site, query, page = options?.Page, city = options?.City, max_age = options?.MaxAge, wait },
             Deadline(options?.Timeout), cancellationToken).ConfigureAwait(false);
         return Parse<SearchResult>(body);
     }
 
-    /// <summary>A page of the products of a store's category by its link (POST /v1/category).</summary>
+    /// <summary>Страница товаров категории магазина по её ссылке (POST /v1/category).</summary>
+    /// <param name="categoryUrl">Ссылка на категорию, как в браузере.</param>
+    /// <param name="options">Страница, город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
     public async Task<CategoryResult> GetCategoryAsync(string categoryUrl, ListOptions? options = null, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(categoryUrl)) throw new ArgumentException("URL is required", nameof(categoryUrl));
+        if (string.IsNullOrWhiteSpace(categoryUrl)) throw new ArgumentException("Нужна ссылка", nameof(categoryUrl));
         var body = await SendAsync(HttpMethod.Post, "/v1/category",
             wait => new { url = categoryUrl, page = options?.Page, city = options?.City, max_age = options?.MaxAge, wait },
             Deadline(options?.Timeout), cancellationToken).ConfigureAwait(false);
         return Parse<CategoryResult>(body);
     }
 
-    /// <summary>Sites of search and categories, city keys (GET /v1/sites). Free.</summary>
+    /// <summary>Сайты, где работают поиск и категории, и ключи городов (GET /v1/sites). Не тратит лимит.</summary>
     public async Task<SitesInfo> GetSitesAsync(CancellationToken cancellationToken = default) =>
         Parse<SitesInfo>(await SendAsync(HttpMethod.Get, "/v1/sites", null, Deadline(null), cancellationToken).ConfigureAwait(false));
 
-    /// <summary>The plan and the responses left this month (GET /v1/account). Free.</summary>
+    /// <summary>Тариф и сколько ответов осталось в этом месяце (GET /v1/account). Не тратит лимит.</summary>
     public async Task<AccountInfo> GetAccountAsync(CancellationToken cancellationToken = default) =>
         Parse<AccountInfo>(await SendAsync(HttpMethod.Get, "/v1/account", null, Deadline(null), cancellationToken).ConfigureAwait(false));
 
+    /// <summary>Освобождает HttpClient, если клиент создал его сам.</summary>
     public void Dispose()
     {
         if (ownsHttp) http.Dispose();
     }
 
+    /// <summary>Момент, после которого ждать больше нельзя.</summary>
     DateTimeOffset Deadline(TimeSpan? timeout) => options.Now() + (timeout ?? options.Timeout);
 
     /// <summary>
-    /// One API call with all the waiting: 202 → pause retry_after and repeat; 429 rate_limited, 5xx and
-    /// network failures → pause and repeat; 200 → the body; anything else → exception.
+    /// Один вызов API со всем ожиданием: 202 — пауза retry_after и тот же запрос; 429 rate_limited, 5xx
+    /// и сетевой сбой — пауза и повтор; 200 — тело ответа; всё остальное — исключение.
     /// </summary>
     async Task<string> SendAsync(HttpMethod method, string path, Func<int, object>? makeBody, DateTimeOffset deadline, CancellationToken ct)
     {
@@ -170,7 +189,7 @@ public sealed class PriceApiClient : IDisposable
         while (true)
         {
             var left = deadline - options.Now();
-            if (left <= TimeSpan.Zero) throw new PriceApiTimeoutException("PriceAPI: the timeout ran out");
+            if (left <= TimeSpan.Zero) throw new PriceApiTimeoutException("PriceAPI: истёк таймаут");
             var wait = Math.Max(0, Math.Min(Math.Min(options.Wait, 120), (int)left.TotalSeconds));
 
             using var request = new HttpRequestMessage(method, baseUrl + path);
@@ -194,10 +213,10 @@ public sealed class PriceApiClient : IDisposable
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested && (e is HttpRequestException || e is OperationCanceledException))
                 {
-                    // network failure or a hung connection: retry with a growing pause
+                    // сетевой сбой или зависшее соединение: повтор с растущей паузой
                     failures++;
                     if (!await PauseAsync(Backoff(failures), deadline, ct).ConfigureAwait(false))
-                        throw new PriceApiTimeoutException("PriceAPI: no answer before the timeout: " + e.Message, null, e);
+                        throw new PriceApiTimeoutException("PriceAPI: нет ответа до истечения таймаута: " + e.Message, null, e);
                     continue;
                 }
             }
@@ -209,9 +228,9 @@ public sealed class PriceApiClient : IDisposable
 
             if (status == 202)
             {
-                // the page is still loading: wait as asked and repeat the same request
+                // страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
                 if (!await PauseAsync(retryAfter ?? options.RetryDelay, deadline, ct).ConfigureAwait(false))
-                    throw new PriceApiTimeoutException("PriceAPI: the page was still loading when the timeout ran out");
+                    throw new PriceApiTimeoutException("PriceAPI: страница ещё загружалась, когда истёк таймаут");
                 continue;
             }
 
@@ -228,10 +247,11 @@ public sealed class PriceApiClient : IDisposable
         }
     }
 
+    /// <summary>Растущая пауза после сбоя: 5, 10, 20, 30 секунд.</summary>
     TimeSpan Backoff(int failures) =>
         TimeSpan.FromSeconds(Math.Min(30, options.RetryDelay.TotalSeconds * Math.Pow(2, Math.Min(failures - 1, 5))));
 
-    /// <summary>Waits unless the pause would go past the deadline; false then.</summary>
+    /// <summary>Ждёт, если пауза не выйдет за срок; иначе возвращает false.</summary>
     async Task<bool> PauseAsync(TimeSpan pause, DateTimeOffset deadline, CancellationToken ct)
     {
         if (pause < TimeSpan.Zero) pause = TimeSpan.Zero;
@@ -240,6 +260,7 @@ public sealed class PriceApiClient : IDisposable
         return true;
     }
 
+    /// <summary>Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице.</summary>
     static PriceApiException Error(int status, ApiErrorInfo? error, string text, bool pricePage)
     {
         var code = error?.Code is { Length: > 0 } c ? c : "http_" + status;
@@ -253,6 +274,7 @@ public sealed class PriceApiClient : IDisposable
         return new PriceApiException(status, code, message, text);
     }
 
+    /// <summary>Объект error из ответа, если он есть.</summary>
     static ApiErrorInfo? ReadError(string text)
     {
         try
@@ -265,6 +287,7 @@ public sealed class PriceApiClient : IDisposable
         catch (JsonException) { return null; }
     }
 
+    /// <summary>retry_after из тела ответа, если он есть.</summary>
     static TimeSpan? ReadRetryAfter(string text)
     {
         try
@@ -277,6 +300,7 @@ public sealed class PriceApiClient : IDisposable
         catch (JsonException) { return null; }
     }
 
+    /// <summary>Разбирает JSON ответа.</summary>
     static T Parse<T>(string text)
     {
         try
@@ -285,12 +309,14 @@ public sealed class PriceApiClient : IDisposable
         }
         catch (JsonException)
         {
-            throw new PriceApiException(200, "invalid_answer", "PriceAPI: the answer is not the expected JSON: " + Short(text), text);
+            throw new PriceApiException(200, "invalid_answer", "PriceAPI: ответ — не тот JSON, что ожидался: " + Short(text), text);
         }
     }
 
+    /// <summary>Начало длинного текста для сообщения об ошибке.</summary>
     static string Short(string text) => text.Length > 300 ? text.Substring(0, 300) + "..." : text;
 
+    /// <summary>Ответ /v1/prices.</summary>
     sealed class PricesAnswer
     {
         [JsonPropertyName("results")] public List<PricesItem> Results { get; set; } = new();

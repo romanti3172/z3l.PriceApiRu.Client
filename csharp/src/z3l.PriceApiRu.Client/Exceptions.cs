@@ -3,9 +3,15 @@ using System.Collections.Generic;
 
 namespace z3l.PriceApiRu.Client;
 
-/// <summary>An error answer of the API (4xx/5xx) or a failure to get one.</summary>
+/// <summary>Ошибка API (ответ 4xx/5xx) или не удалось получить ответ.</summary>
 public class PriceApiException : Exception
 {
+    /// <summary>Создаёт исключение.</summary>
+    /// <param name="statusCode">HTTP-код ответа; 0, если ответа не было.</param>
+    /// <param name="code">Код ошибки API.</param>
+    /// <param name="message">Текст ошибки.</param>
+    /// <param name="responseBody">JSON ответа с ошибкой.</param>
+    /// <param name="inner">Исходное исключение.</param>
     public PriceApiException(int statusCode, string code, string message, string? responseBody = null, Exception? inner = null)
         : base(message, inner)
     {
@@ -14,17 +20,21 @@ public class PriceApiException : Exception
         ResponseBody = responseBody;
     }
 
-    /// <summary>HTTP status; 0 when no answer came (network failure, timeout).</summary>
+    /// <summary>HTTP-код ответа; 0, если ответа не было (сетевой сбой, таймаут).</summary>
     public int StatusCode { get; }
-    /// <summary>The API's machine-readable code: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price...</summary>
+    /// <summary>Код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...</summary>
     public string Code { get; }
-    /// <summary>The raw JSON of the error answer, if any.</summary>
+    /// <summary>JSON ответа с ошибкой, если ответ был.</summary>
     public string? ResponseBody { get; }
 }
 
-/// <summary>422: the page did not load or has no price. <see cref="Partial"/> holds what was found on it (title, stock, details) when it loaded.</summary>
+/// <summary>
+/// 422: страница не загрузилась или на ней нет цены. Если страница загрузилась, в <see cref="Partial"/>
+/// то, что на ней нашлось: название, наличие, характеристики.
+/// </summary>
 public sealed class PriceApiPageException : PriceApiException
 {
+    /// <summary>Создаёт исключение.</summary>
     public PriceApiPageException(string code, string message, PriceResult? partial, string? pageTitle, string? responseBody)
         : base(422, code, message, responseBody)
     {
@@ -32,20 +42,22 @@ public sealed class PriceApiPageException : PriceApiException
         PageTitle = pageTitle;
     }
 
-    /// <summary>The fields read from a page without a price (price null), or null if it did not load.</summary>
+    /// <summary>Поля страницы без цены (Price = null); null, если страница не загрузилась.</summary>
     public PriceResult? Partial { get; }
+    /// <summary>Заголовок страницы, если он есть.</summary>
     public string? PageTitle { get; }
 }
 
-/// <summary>The overall timeout ran out while the page was still loading (or the API kept failing).</summary>
+/// <summary>Общий таймаут истёк, а страница ещё грузилась (или API продолжал отвечать сбоем).</summary>
 public sealed class PriceApiTimeoutException : PriceApiException
 {
+    /// <summary>Создаёт исключение.</summary>
     public PriceApiTimeoutException(string message, IReadOnlyList<PricesItem>? partialResults = null, Exception? inner = null)
         : base(0, "timeout", message, null, inner)
     {
         PartialResults = partialResults;
     }
 
-    /// <summary>For a batch: the URLs that did finish (status ok or error), in the order given.</summary>
+    /// <summary>Для пакета ссылок: готовые ссылки (статус ok или error) в порядке запроса.</summary>
     public IReadOnlyList<PricesItem>? PartialResults { get; }
 }
