@@ -1,0 +1,12 @@
+bin/
+obj/
+*.nupkg
+.vs/
+node_modules/
+typescript/dist/
+__pycache__/
+*.egg-info/
+python/build/
+python/dist/
+vendor/
+composer.lock

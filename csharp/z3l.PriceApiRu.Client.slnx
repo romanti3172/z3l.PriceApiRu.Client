@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/z3l.PriceApiRu.Client/z3l.PriceApiRu.Client.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/z3l.PriceApiRu.Client.Tests/z3l.PriceApiRu.Client.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,234 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace z3l.PriceApiRu.Client.Tests;
+
+/// <summary>All requests go to a fake handler: nothing reaches priceapi.ru, and pauses only move a fake clock.</summary>
+public class PriceApiClientTests
+{
+    const string Url = "https://shop.example.ru/product/1";
+    const string PriceJson = """
+        {"url":"https://shop.example.ru/product/1","price":12990.00,"old_price":15990,"currency":"RUB","in_stock":true,"stock":"in_stock",
+         "title":"Phone","details":{"brand":"Acme","specs":[{"name":"Storage","value":"256 GB"}]},"source":"jsonld","city":null,
+         "checked_at":"2026-10-31T20:15:04Z","cached":false}
+        """;
+
+    sealed class Fake : HttpMessageHandler
+    {
+        public readonly Queue<(int Status, string Body, int? RetryAfter)> Answers = new();
+        public readonly List<(string Method, string Path, string? Body, string? Auth)> Requests = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add((request.Method.Method, request.RequestUri!.AbsolutePath,
+                request.Content == null ? null : await request.Content.ReadAsStringAsync(ct),
+                request.Headers.Authorization?.ToString()));
+            if (Answers.Count == 0) throw new InvalidOperationException("no more fake answers");
+            var (status, body, retryAfter) = Answers.Dequeue();
+            if (status == 0) throw new HttpRequestException("connection reset");
+            var response = new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            if (retryAfter != null) response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(retryAfter.Value));
+            return response;
+        }
+    }
+
+    readonly Fake fake = new();
+    readonly List<TimeSpan> pauses = new();
+    DateTimeOffset now = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+
+    PriceApiClient Client(TimeSpan? timeout = null) => new("pa_test", new PriceApiClientOptions
+    {
+        Timeout = timeout ?? TimeSpan.FromMinutes(5),
+        Now = () => now,
+        Delay = (d, _) => { pauses.Add(d); now += d; return Task.CompletedTask; },
+    }, new HttpClient(fake));
+
+    [Fact]
+    public async Task Price_waits_for_pending_and_repeats_the_same_request()
+    {
+        fake.Answers.Enqueue((202, """{"url":"x","status":"pending","message":"loading","retry_after":7}""", 7));
+        fake.Answers.Enqueue((202, """{"url":"x","status":"pending","message":"loading","retry_after":3}""", 3));
+        fake.Answers.Enqueue((200, PriceJson, null));
+
+        var price = await Client().GetPriceAsync(Url, new PriceOptions { City = "spb" });
+
+        Assert.Equal(12990m, price.Price);
+        Assert.Equal(15990m, price.OldPrice);
+        Assert.Equal("RUB", price.Currency);
+        Assert.True(price.InStock);
+        Assert.Equal("in_stock", price.Stock);
+        Assert.Equal("Acme", price.Details!.Brand);
+        Assert.Equal("256 GB", price.Details.Specs![0].Value);
+        Assert.Equal(new DateTimeOffset(2026, 10, 31, 20, 15, 4, TimeSpan.Zero), price.CheckedAt);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(3) }, pauses);
+        Assert.Equal(3, fake.Requests.Count);
+        Assert.All(fake.Requests, r =>
+        {
+            Assert.Equal("POST", r.Method);
+            Assert.Equal("/v1/price", r.Path);
+            Assert.Equal("Bearer pa_test", r.Auth);
+            using var body = JsonDocument.Parse(r.Body!);
+            Assert.Equal(Url, body.RootElement.GetProperty("url").GetString());
+            Assert.Equal("spb", body.RootElement.GetProperty("city").GetString());
+            Assert.Equal(60, body.RootElement.GetProperty("wait").GetInt32());
+        });
+    }
+
+    [Fact]
+    public async Task Price_pending_past_the_timeout_throws_timeout()
+    {
+        for (var i = 0; i < 10; i++) fake.Answers.Enqueue((202, """{"status":"pending","retry_after":10}""", 10));
+
+        var e = await Assert.ThrowsAsync<PriceApiTimeoutException>(() => Client(TimeSpan.FromSeconds(25)).GetPriceAsync(Url));
+
+        Assert.Equal("timeout", e.Code);
+        Assert.Equal(3, fake.Requests.Count); // at 0 s, 10 s, 20 s; the next pause would pass 25 s
+    }
+
+    [Fact]
+    public async Task Price_no_price_is_a_page_exception_with_what_was_found()
+    {
+        fake.Answers.Enqueue((422, """
+            {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"in_stock":true,"stock":"in_stock","title":"Price on request",
+             "details":{"brand":"Acme"},"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"},"cached":false}
+            """, null));
+
+        var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetPriceAsync(Url));
+
+        Assert.Equal(422, e.StatusCode);
+        Assert.Equal("no_price", e.Code);
+        Assert.Equal("Price on request", e.Partial!.Title);
+        Assert.Equal("Acme", e.Partial.Details!.Brand);
+        Assert.Null(e.Partial.Price);
+        Assert.Single(fake.Requests);
+    }
+
+    [Theory]
+    [InlineData(401, "invalid_key")]
+    [InlineData(402, "no_subscription")]
+    [InlineData(400, "invalid_url")]
+    [InlineData(429, "quota_exceeded")]
+    public async Task Errors_are_thrown_at_once(int status, string code)
+    {
+        fake.Answers.Enqueue((status, $$$"""{"error":{"code":"{{{code}}}","message":"m"}}""", null));
+
+        var e = await Assert.ThrowsAsync<PriceApiException>(() => Client().GetPriceAsync(Url));
+
+        Assert.Equal(status, e.StatusCode);
+        Assert.Equal(code, e.Code);
+        Assert.Single(fake.Requests);
+        Assert.Empty(pauses);
+    }
+
+    [Fact]
+    public async Task Rate_limit_server_error_and_network_failure_are_retried()
+    {
+        fake.Answers.Enqueue((429, """{"error":{"code":"rate_limited","message":"m"}}""", 4));
+        fake.Answers.Enqueue((503, """{"error":{"code":"unavailable","message":"m"}}""", 6));
+        fake.Answers.Enqueue((0, "", null));
+        fake.Answers.Enqueue((200, PriceJson, null));
+
+        var price = await Client().GetPriceAsync(Url);
+
+        Assert.Equal(12990m, price.Price);
+        Assert.Equal(4, fake.Requests.Count);
+        Assert.Equal(TimeSpan.FromSeconds(4), pauses[0]);
+        Assert.Equal(TimeSpan.FromSeconds(6), pauses[1]);
+    }
+
+    [Fact]
+    public async Task Prices_repeat_only_the_pending_urls_and_keep_the_order()
+    {
+        fake.Answers.Enqueue((200, """
+            {"results":[
+              {"url":"https://a.ru/1","status":"ok","price":100,"currency":"RUB","stock":"in_stock","cached":true},
+              {"url":"https://b.ru/2","status":"pending"},
+              {"url":"https://c.ru/3","status":"error","error":{"code":"not_loaded","message":"m"}}],
+             "pending":1,"message":"repeat","retry_after":10}
+            """, null));
+        fake.Answers.Enqueue((200, """
+            {"results":[{"url":"https://b.ru/2","status":"ok","price":200,"currency":"RUB","stock":"in_stock","cached":false}],"pending":0,"retry_after":null}
+            """, null));
+
+        var items = await Client().GetPricesAsync(new[] { "https://a.ru/1", "https://b.ru/2", "https://c.ru/3" });
+
+        Assert.Equal(new[] { "https://a.ru/1", "https://b.ru/2", "https://c.ru/3" }, items.Select(x => x.Url));
+        Assert.Equal(new[] { "ok", "ok", "error" }, items.Select(x => x.Status));
+        Assert.Equal(200m, items[1].Price);
+        Assert.Equal("not_loaded", items[2].Error!.Code);
+        Assert.Equal(new[] { TimeSpan.FromSeconds(10) }, pauses);
+        using var second = JsonDocument.Parse(fake.Requests[1].Body!);
+        Assert.Equal(new[] { "https://b.ru/2" }, second.RootElement.GetProperty("urls").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public async Task Prices_still_pending_at_the_timeout_give_the_finished_ones()
+    {
+        for (var i = 0; i < 5; i++)
+            fake.Answers.Enqueue((200, """
+                {"results":[{"url":"https://a.ru/1","status":"ok","price":1},{"url":"https://b.ru/2","status":"pending"}],"pending":1,"retry_after":10}
+                """, null));
+
+        var e = await Assert.ThrowsAsync<PriceApiTimeoutException>(() =>
+            Client().GetPricesAsync(new[] { "https://a.ru/1", "https://b.ru/2" }, new PriceOptions { Timeout = TimeSpan.FromSeconds(15) }));
+
+        Assert.Equal("https://a.ru/1", Assert.Single(e.PartialResults!).Url);
+    }
+
+    [Fact]
+    public async Task Prices_are_sent_by_100()
+    {
+        var urls = Enumerable.Range(1, 150).Select(i => $"https://a.ru/{i}").ToList();
+        foreach (var part in new[] { urls.Take(100), urls.Skip(100) })
+            fake.Answers.Enqueue((200, JsonSerializer.Serialize(new { results = part.Select(u => new { url = u, status = "ok", price = 1 }), pending = 0 }), null));
+
+        var items = await Client().GetPricesAsync(urls);
+
+        Assert.Equal(urls, items.Select(x => x.Url));
+        Assert.Equal(2, fake.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Search_waits_for_pending()
+    {
+        fake.Answers.Enqueue((202, """{"site":"wildberries.ru","query":"ноутбук","page":1,"status":"pending","retry_after":5}""", 5));
+        fake.Answers.Enqueue((200, """
+            {"site":"wildberries.ru","query":"ноутбук","page":1,"city":null,"total":1000,
+             "items":[{"url":"https://www.wildberries.ru/catalog/1/detail.aspx","title":"Laptop","price":50000,"currency":"RUB","rating":4.8,"reviews":12}],
+             "cost":1,"checked_at":"2026-12-19T00:00:00Z","cached":false}
+            """, null));
+
+        var result = await Client().SearchAsync("wildberries.ru", "ноутбук");
+
+        Assert.Equal(1000, result.Total);
+        Assert.Equal(50000m, Assert.Single(result.Items).Price);
+        Assert.Equal(2, fake.Requests.Count);
+        Assert.All(fake.Requests, r => Assert.Equal("/v1/search", r.Path));
+    }
+
+    [Fact]
+    public async Task Category_failure_is_a_plain_api_exception()
+    {
+        fake.Answers.Enqueue((422, """{"site":"dns-shop.ru","url":"https://www.dns-shop.ru/catalog/x/","page":1,"error":{"code":"no_products","message":"m"}}""", null));
+
+        var e = await Assert.ThrowsAsync<PriceApiException>(() => Client().GetCategoryAsync("https://www.dns-shop.ru/catalog/x/"));
+
+        Assert.IsNotType<PriceApiPageException>(e);
+        Assert.Equal("no_products", e.Code);
+    }
+
+    [Fact]
+    public async Task Account_is_read()
+    {
+        fake.Answers.Enqueue((200, """{"plan":"trial","active":true,"paid_until":null,"requests_limit":1000,"requests_used":10,"requests_left":990,"per_minute":60}""", null));
+
+        var account = await Client().GetAccountAsync();
+
+        Assert.Equal("trial", account.Plan);
+        Assert.Equal(990, account.RequestsLeft);
+        Assert.Equal("GET", fake.Requests[0].Method);
+        Assert.Equal("/v1/account", fake.Requests[0].Path);
+    }
+}

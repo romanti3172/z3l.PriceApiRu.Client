@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "z3l-priceapiru-client"
+version = "1.0.0"
+description = "Client for PriceAPI (priceapi.ru): price, stock and details of a product by its URL; waits for pending pages by itself"
+readme = "README.md"
+requires-python = ">=3.8"
+license = "MIT"
+authors = [{ name = "z3l" }]
+keywords = ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Internet :: WWW/HTTP",
+]
+dependencies = []
+
+[project.urls]
+Documentation = "https://priceapi.ru/docs"
+Source = "https://github.com/romanti3172/z3l.PriceApiRu.Client"
+
+[tool.setuptools.packages.find]
+where = ["src"]

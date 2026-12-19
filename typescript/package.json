@@ -1,0 +1,36 @@
+{
+  "name": "z3l-priceapiru-client",
+  "version": "1.0.0",
+  "description": "Client for PriceAPI (priceapi.ru): price, stock and details of a product by its URL; waits for pending pages by itself",
+  "keywords": ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"],
+  "homepage": "https://priceapi.ru/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/romanti3172/z3l.PriceApiRu.Client.git",
+    "directory": "typescript"
+  },
+  "license": "MIT",
+  "author": "z3l",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

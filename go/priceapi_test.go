@@ -1,0 +1,294 @@
+package priceapi
+
+// Tests against a local httptest server: nothing reaches priceapi.ru, and sleeps only move a fake clock.
+// Run: go test ./...
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+)
+
+const testURL = "https://shop.example.ru/product/1"
+
+var priceJSON = map[string]any{
+	"url": testURL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "in_stock": true, "stock": "in_stock",
+	"title": "Phone", "details": map[string]any{"brand": "Acme", "specs": []any{map[string]any{"name": "Storage", "value": "256 GB"}}},
+	"source": "jsonld", "city": nil, "checked_at": "2026-10-31T20:15:04Z", "cached": false,
+}
+
+type answer struct {
+	status     int
+	body       any
+	retryAfter int
+	drop       bool // close the connection without an answer
+}
+
+type request struct {
+	method, path, auth string
+	body               map[string]any
+}
+
+type fake struct {
+	t        *testing.T
+	mu       sync.Mutex
+	answers  []answer
+	requests []request
+	pauses   []time.Duration
+	now      time.Time
+	server   *httptest.Server
+}
+
+func newFake(t *testing.T) *fake {
+	f := &fake{t: t, now: time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)}
+	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		f.requests = append(f.requests, request{r.Method, r.URL.Path, r.Header.Get("Authorization"), body})
+		if len(f.answers) == 0 {
+			t.Error("no more fake answers")
+			w.WriteHeader(500)
+			return
+		}
+		a := f.answers[0]
+		f.answers = f.answers[1:]
+		if a.drop {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		if a.retryAfter > 0 {
+			w.Header().Set("Retry-After", fmt.Sprint(a.retryAfter))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(a.status)
+		_ = json.NewEncoder(w).Encode(a.body)
+	}))
+	t.Cleanup(f.server.Close)
+	return f
+}
+
+func (f *fake) add(status int, body any, retryAfter int) {
+	f.answers = append(f.answers, answer{status: status, body: body, retryAfter: retryAfter})
+}
+
+func (f *fake) client(timeout time.Duration) *Client {
+	return New("pa_test", &Options{
+		BaseURL: f.server.URL,
+		Timeout: timeout,
+		sleep:   func(_ context.Context, d time.Duration) error { f.pauses = append(f.pauses, d); f.now = f.now.Add(d); return nil },
+		now:     func() time.Time { return f.now },
+	})
+}
+
+func secs(s ...int) []time.Duration {
+	var r []time.Duration
+	for _, x := range s {
+		r = append(r, time.Duration(x)*time.Second)
+	}
+	return r
+}
+
+func TestPriceWaitsForPendingAndRepeatsTheSameRequest(t *testing.T) {
+	f := newFake(t)
+	f.add(202, map[string]any{"url": testURL, "status": "pending", "retry_after": 7}, 7)
+	f.add(202, map[string]any{"url": testURL, "status": "pending", "retry_after": 3}, 3)
+	f.add(200, priceJSON, 0)
+
+	p, err := f.client(0).Price(context.Background(), testURL, &PriceOptions{City: "spb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *p.Price != 12990 || *p.OldPrice != 15990 || *p.Currency != "RUB" || !*p.InStock || p.Stock != "in_stock" {
+		t.Fatalf("fields: %+v", p)
+	}
+	if *p.Details.Brand != "Acme" || p.Details.Specs[0].Value != "256 GB" || p.CheckedAt.Hour() != 20 {
+		t.Fatalf("details: %+v", p.Details)
+	}
+	if !reflect.DeepEqual(f.pauses, secs(7, 3)) {
+		t.Fatalf("pauses %v", f.pauses)
+	}
+	if len(f.requests) != 3 {
+		t.Fatalf("requests %d", len(f.requests))
+	}
+	for _, r := range f.requests {
+		want := map[string]any{"url": testURL, "wait": 60.0, "city": "spb"}
+		if r.method != "POST" || r.path != "/v1/price" || r.auth != "Bearer pa_test" || !reflect.DeepEqual(r.body, want) {
+			t.Fatalf("request %+v", r)
+		}
+	}
+}
+
+func TestPendingPastTheTimeoutIsATimeout(t *testing.T) {
+	f := newFake(t)
+	for i := 0; i < 10; i++ {
+		f.add(202, map[string]any{"status": "pending", "retry_after": 10}, 10)
+	}
+	_, err := f.client(25*time.Second).Price(context.Background(), testURL, nil)
+	if e, ok := AsError(err); !ok || !e.IsTimeout() {
+		t.Fatalf("err %v", err)
+	}
+	if len(f.requests) != 3 {
+		t.Fatalf("requests %d", len(f.requests))
+	}
+}
+
+func TestNoPriceIsAnErrorWithWhatWasFound(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"url": testURL, "price": nil, "in_stock": true, "stock": "in_stock", "title": "Price on request",
+		"details": map[string]any{"brand": "Acme"},
+		"error":   map[string]any{"code": "no_price", "message": "No price", "page_title": "Price on request"}}, 0)
+	_, err := f.client(0).Price(context.Background(), testURL, nil)
+	e, ok := AsError(err)
+	if !ok || e.Status != 422 || e.Code != "no_price" || e.Partial == nil || *e.Partial.Title != "Price on request" ||
+		*e.Partial.Details.Brand != "Acme" || e.Partial.Price != nil {
+		t.Fatalf("err %#v", err)
+	}
+	if len(f.requests) != 1 {
+		t.Fatalf("requests %d", len(f.requests))
+	}
+}
+
+func TestErrorsAreReturnedAtOnce(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		code   string
+	}{{401, "invalid_key"}, {402, "no_subscription"}, {400, "invalid_url"}, {429, "quota_exceeded"}} {
+		f := newFake(t)
+		f.add(c.status, map[string]any{"error": map[string]any{"code": c.code, "message": "m"}}, 0)
+		_, err := f.client(0).Price(context.Background(), testURL, nil)
+		e, ok := AsError(err)
+		if !ok || e.Status != c.status || e.Code != c.code || e.Partial != nil {
+			t.Fatalf("%s: %v", c.code, err)
+		}
+		if len(f.requests) != 1 || len(f.pauses) != 0 {
+			t.Fatalf("%s retried", c.code)
+		}
+	}
+}
+
+func TestRateLimitServerErrorAndNetworkFailureAreRetried(t *testing.T) {
+	f := newFake(t)
+	f.add(429, map[string]any{"error": map[string]any{"code": "rate_limited", "message": "m"}}, 4)
+	f.add(503, map[string]any{"error": map[string]any{"code": "unavailable", "message": "m"}}, 6)
+	f.answers = append(f.answers, answer{drop: true})
+	f.add(200, priceJSON, 0)
+
+	p, err := f.client(0).Price(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *p.Price != 12990 || len(f.requests) != 4 || !reflect.DeepEqual(f.pauses[:2], secs(4, 6)) {
+		t.Fatalf("price %v, requests %d, pauses %v", *p.Price, len(f.requests), f.pauses)
+	}
+}
+
+func TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"results": []any{
+		map[string]any{"url": "https://a.ru/1", "status": "ok", "price": 100},
+		map[string]any{"url": "https://b.ru/2", "status": "pending"},
+		map[string]any{"url": "https://c.ru/3", "status": "error", "error": map[string]any{"code": "not_loaded", "message": "m"}},
+	}, "pending": 1, "retry_after": 10}, 0)
+	f.add(200, map[string]any{"results": []any{map[string]any{"url": "https://b.ru/2", "status": "ok", "price": 200}}, "pending": 0, "retry_after": nil}, 0)
+
+	items, err := f.client(0).Prices(context.Background(), []string{"https://a.ru/1", "https://b.ru/2", "https://c.ru/3"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var urls, statuses []string
+	for _, it := range items {
+		urls = append(urls, it.URL)
+		statuses = append(statuses, it.Status)
+	}
+	if !reflect.DeepEqual(urls, []string{"https://a.ru/1", "https://b.ru/2", "https://c.ru/3"}) ||
+		!reflect.DeepEqual(statuses, []string{"ok", "ok", "error"}) || *items[1].Price != 200 || items[2].Error.Code != "not_loaded" {
+		t.Fatalf("items %+v", items)
+	}
+	if !reflect.DeepEqual(f.pauses, secs(10)) || !reflect.DeepEqual(f.requests[1].body["urls"], []any{"https://b.ru/2"}) {
+		t.Fatalf("pauses %v, second %v", f.pauses, f.requests[1].body)
+	}
+}
+
+func TestPricesStillPendingAtTheTimeoutGiveTheFinishedOnes(t *testing.T) {
+	f := newFake(t)
+	for i := 0; i < 5; i++ {
+		f.add(200, map[string]any{"results": []any{
+			map[string]any{"url": "https://a.ru/1", "status": "ok", "price": 1},
+			map[string]any{"url": "https://b.ru/2", "status": "pending"},
+		}, "pending": 1, "retry_after": 10}, 0)
+	}
+	_, err := f.client(0).Prices(context.Background(), []string{"https://a.ru/1", "https://b.ru/2"}, &PriceOptions{Timeout: 15 * time.Second})
+	e, ok := AsError(err)
+	if !ok || !e.IsTimeout() || len(e.PartialResults) != 1 || e.PartialResults[0].URL != "https://a.ru/1" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestPricesAreSentBy100(t *testing.T) {
+	f := newFake(t)
+	var urls []string
+	for i := 0; i < 150; i++ {
+		urls = append(urls, fmt.Sprintf("https://a.ru/%d", i))
+	}
+	for _, part := range [][]string{urls[:100], urls[100:]} {
+		var results []any
+		for _, u := range part {
+			results = append(results, map[string]any{"url": u, "status": "ok", "price": 1})
+		}
+		f.add(200, map[string]any{"results": results, "pending": 0}, 0)
+	}
+	items, err := f.client(0).Prices(context.Background(), urls, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 150 || items[149].URL != urls[149] || len(f.requests) != 2 {
+		t.Fatalf("items %d, requests %d", len(items), len(f.requests))
+	}
+}
+
+func TestSearchWaitsForPending(t *testing.T) {
+	f := newFake(t)
+	f.add(202, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
+	f.add(200, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 1, "cached": false,
+		"items": []any{map[string]any{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000}}}, 0)
+	r, err := f.client(0).Search(context.Background(), "wildberries.ru", "ноутбук", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *r.Total != 1000 || *r.Items[0].Price != 50000 || len(f.requests) != 2 || f.requests[0].body["query"] != "ноутбук" {
+		t.Fatalf("search %+v", r)
+	}
+}
+
+func TestCategoryFailureHasNoPartial(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"site": "dns-shop.ru", "url": "https://www.dns-shop.ru/catalog/x/", "error": map[string]any{"code": "no_products", "message": "m"}}, 0)
+	_, err := f.client(0).Category(context.Background(), "https://www.dns-shop.ru/catalog/x/", nil)
+	e, ok := AsError(err)
+	if !ok || e.Code != "no_products" || e.Partial != nil {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAccount(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"plan": "trial", "active": true, "requests_left": 990}, 0)
+	a, err := f.client(0).Account(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *a.Plan != "trial" || a.RequestsLeft != 990 || f.requests[0].method != "GET" {
+		t.Fatalf("account %+v", a)
+	}
+}

@@ -1,0 +1,20 @@
+{
+    "name": "z3l/priceapiru-client",
+    "description": "Client for PriceAPI (priceapi.ru): price, stock and details of a product by its URL; waits for pending pages by itself",
+    "type": "library",
+    "keywords": ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"],
+    "homepage": "https://priceapi.ru/docs",
+    "license": "MIT",
+    "authors": [{ "name": "z3l" }],
+    "require": {
+        "php": ">=8.1",
+        "ext-curl": "*",
+        "ext-json": "*"
+    },
+    "autoload": {
+        "classmap": ["src/"]
+    },
+    "scripts": {
+        "test": "php tests/run.php"
+    }
+}

@@ -1,0 +1,198 @@
+<?php
+
+// Tests against a fake transport: nothing reaches priceapi.ru, and sleeps only move a fake clock.
+// Run: php tests/run.php   (from the php folder; needs no packages)
+
+declare(strict_types=1);
+
+require __DIR__ . '/../src/Exceptions.php';
+require __DIR__ . '/../src/Client.php';
+
+use Z3l\PriceApiRu\Client;
+use Z3l\PriceApiRu\PageException;
+use Z3l\PriceApiRu\PendingTimeoutException;
+use Z3l\PriceApiRu\PriceApiException;
+use Z3l\PriceApiRu\TransportException;
+
+const URL = 'https://shop.example.ru/product/1';
+const PRICE = [
+    'url' => URL, 'price' => 12990.0, 'old_price' => 15990, 'currency' => 'RUB', 'in_stock' => true, 'stock' => 'in_stock',
+    'title' => 'Phone', 'details' => ['brand' => 'Acme', 'specs' => [['name' => 'Storage', 'value' => '256 GB']]],
+    'source' => 'jsonld', 'city' => null, 'checked_at' => '2026-10-31T20:15:04Z', 'cached' => false,
+];
+
+final class Fake
+{
+    public array $answers = [];
+    public array $requests = [];
+    public array $pauses = [];
+    public float $now = 0;
+
+    public function add(int $status, mixed $body, ?int $retryAfter = null): void
+    {
+        $this->answers[] = [$status, $body, $retryAfter];
+    }
+
+    public function client(float $timeout = 300): Client
+    {
+        return new Client('pa_test', [
+            'timeout' => $timeout,
+            'transport' => function (string $method, string $url, array $headers, ?string $body, int $timeout): array {
+                $this->requests[] = [$method, $url, $headers, $body === null ? null : json_decode($body, true)];
+                [$status, $answer, $retryAfter] = array_shift($this->answers) ?? throw new RuntimeException('no more fake answers');
+                if ($status === 0) {
+                    throw new TransportException('connection reset');
+                }
+                return [$status, $retryAfter === null ? [] : ['retry-after' => (string) $retryAfter], json_encode($answer)];
+            },
+            'sleep' => function (float $s): void { $this->pauses[] = $s; $this->now += $s; },
+            'clock' => fn (): float => $this->now,
+        ]);
+    }
+}
+
+function check(bool $ok, string $what): void
+{
+    if (!$ok) {
+        throw new RuntimeException('failed: ' . $what);
+    }
+}
+
+/** @return Throwable the exception the call threw */
+function thrown(callable $call): Throwable
+{
+    try {
+        $call();
+    } catch (Throwable $e) {
+        return $e;
+    }
+    throw new RuntimeException('failed: nothing was thrown');
+}
+
+$tests = [
+    'price waits for pending and repeats the same request' => function () {
+        $f = new Fake();
+        $f->add(202, ['url' => URL, 'status' => 'pending', 'retry_after' => 7], 7);
+        $f->add(202, ['url' => URL, 'status' => 'pending', 'retry_after' => 3], 3);
+        $f->add(200, PRICE);
+
+        $price = $f->client()->price(URL, ['city' => 'spb']);
+
+        check($price['price'] == 12990 && $price['old_price'] == 15990 && $price['stock'] === 'in_stock', 'fields');
+        check($price['details']['brand'] === 'Acme', 'details');
+        check($f->pauses == [7, 3], 'pauses');
+        check(count($f->requests) === 3, 'three requests');
+        foreach ($f->requests as [$method, $url, $headers, $body]) {
+            check($method === 'POST' && str_ends_with($url, '/v1/price'), 'POST /v1/price');
+            check($headers['Authorization'] === 'Bearer pa_test', 'key');
+            check($body === ['url' => URL, 'wait' => 60, 'city' => 'spb'], 'the same body');
+        }
+    },
+    'pending past the timeout throws' => function () {
+        $f = new Fake();
+        for ($i = 0; $i < 10; $i++) {
+            $f->add(202, ['status' => 'pending', 'retry_after' => 10], 10);
+        }
+        $e = thrown(fn () => $f->client(25)->price(URL));
+        check($e instanceof PendingTimeoutException && $e->getErrorCode() === 'timeout', 'timeout');
+        check(count($f->requests) === 3, 'three requests');
+    },
+    'no price is a PageException with what was found' => function () {
+        $f = new Fake();
+        $f->add(422, ['url' => URL, 'price' => null, 'in_stock' => true, 'stock' => 'in_stock', 'title' => 'Price on request',
+            'details' => ['brand' => 'Acme'], 'error' => ['code' => 'no_price', 'message' => 'No price', 'page_title' => 'Price on request']]);
+        $e = thrown(fn () => $f->client()->price(URL));
+        check($e instanceof PageException && $e->getErrorCode() === 'no_price', 'PageException');
+        check($e->getPartial()['title'] === 'Price on request' && $e->getPartial()['details']['brand'] === 'Acme', 'partial');
+        check(count($f->requests) === 1, 'one request');
+    },
+    'errors are thrown at once' => function () {
+        foreach ([[401, 'invalid_key'], [402, 'no_subscription'], [400, 'invalid_url'], [429, 'quota_exceeded']] as [$status, $code]) {
+            $f = new Fake();
+            $f->add($status, ['error' => ['code' => $code, 'message' => 'm']]);
+            $e = thrown(fn () => $f->client()->price(URL));
+            check($e instanceof PriceApiException && !$e instanceof PageException, "$code type");
+            check($e->getStatus() === $status && $e->getErrorCode() === $code, "$code code");
+            check(count($f->requests) === 1 && $f->pauses === [], "$code not retried");
+        }
+    },
+    'rate limit, server error and network failure are retried' => function () {
+        $f = new Fake();
+        $f->add(429, ['error' => ['code' => 'rate_limited', 'message' => 'm']], 4);
+        $f->add(503, ['error' => ['code' => 'unavailable', 'message' => 'm']], 6);
+        $f->add(0, null);
+        $f->add(200, PRICE);
+        $price = $f->client()->price(URL);
+        check($price['price'] == 12990, 'price');
+        check(count($f->requests) === 4, 'four requests');
+        check(array_slice($f->pauses, 0, 2) == [4, 6], 'pauses');
+    },
+    'prices repeat only the pending urls and keep the order' => function () {
+        $f = new Fake();
+        $f->add(200, ['results' => [
+            ['url' => 'https://a.ru/1', 'status' => 'ok', 'price' => 100],
+            ['url' => 'https://b.ru/2', 'status' => 'pending'],
+            ['url' => 'https://c.ru/3', 'status' => 'error', 'error' => ['code' => 'not_loaded', 'message' => 'm']],
+        ], 'pending' => 1, 'retry_after' => 10]);
+        $f->add(200, ['results' => [['url' => 'https://b.ru/2', 'status' => 'ok', 'price' => 200]], 'pending' => 0, 'retry_after' => null]);
+
+        $items = $f->client()->prices(['https://a.ru/1', 'https://b.ru/2', 'https://c.ru/3']);
+
+        check(array_column($items, 'url') === ['https://a.ru/1', 'https://b.ru/2', 'https://c.ru/3'], 'order');
+        check(array_column($items, 'status') === ['ok', 'ok', 'error'], 'statuses');
+        check($items[1]['price'] == 200 && $items[2]['error']['code'] === 'not_loaded', 'items');
+        check($f->pauses == [10], 'pause');
+        check($f->requests[1][3]['urls'] === ['https://b.ru/2'], 'only pending repeated');
+    },
+    'prices still pending at the timeout give the finished ones' => function () {
+        $f = new Fake();
+        for ($i = 0; $i < 5; $i++) {
+            $f->add(200, ['results' => [['url' => 'https://a.ru/1', 'status' => 'ok', 'price' => 1], ['url' => 'https://b.ru/2', 'status' => 'pending']],
+                'pending' => 1, 'retry_after' => 10]);
+        }
+        $e = thrown(fn () => $f->client()->prices(['https://a.ru/1', 'https://b.ru/2'], ['timeout' => 15]));
+        check($e instanceof PendingTimeoutException && array_column($e->getPartialResults(), 'url') === ['https://a.ru/1'], 'partial');
+    },
+    'prices are sent by 100' => function () {
+        $f = new Fake();
+        $urls = array_map(fn ($i) => "https://a.ru/$i", range(1, 150));
+        foreach ([array_slice($urls, 0, 100), array_slice($urls, 100)] as $part) {
+            $f->add(200, ['results' => array_map(fn ($u) => ['url' => $u, 'status' => 'ok', 'price' => 1], $part), 'pending' => 0]);
+        }
+        $items = $f->client()->prices($urls);
+        check(array_column($items, 'url') === $urls && count($f->requests) === 2, 'two parts');
+    },
+    'search waits for pending' => function () {
+        $f = new Fake();
+        $f->add(202, ['site' => 'wildberries.ru', 'query' => 'ноутбук', 'page' => 1, 'status' => 'pending', 'retry_after' => 5], 5);
+        $f->add(200, ['site' => 'wildberries.ru', 'query' => 'ноутбук', 'page' => 1, 'total' => 1000, 'cost' => 1, 'cached' => false,
+            'items' => [['url' => 'https://www.wildberries.ru/catalog/1/detail.aspx', 'title' => 'Laptop', 'price' => 50000]]]);
+        $result = $f->client()->search('wildberries.ru', 'ноутбук');
+        check($result['total'] === 1000 && $result['items'][0]['price'] === 50000 && count($f->requests) === 2, 'search');
+        check($f->requests[0][3]['query'] === 'ноутбук', 'utf-8 query');
+    },
+    'category failure is a plain exception' => function () {
+        $f = new Fake();
+        $f->add(422, ['site' => 'dns-shop.ru', 'url' => 'https://www.dns-shop.ru/catalog/x/', 'error' => ['code' => 'no_products', 'message' => 'm']]);
+        $e = thrown(fn () => $f->client()->category('https://www.dns-shop.ru/catalog/x/'));
+        check($e instanceof PriceApiException && !$e instanceof PageException && $e->getErrorCode() === 'no_products', 'category');
+    },
+    'account' => function () {
+        $f = new Fake();
+        $f->add(200, ['plan' => 'trial', 'active' => true, 'requests_left' => 990]);
+        check($f->client()->account()['requests_left'] === 990 && $f->requests[0][0] === 'GET', 'account');
+    },
+];
+
+$failed = 0;
+foreach ($tests as $name => $test) {
+    try {
+        $test();
+        echo "ok   $name\n";
+    } catch (Throwable $e) {
+        $failed++;
+        echo "FAIL $name: {$e->getMessage()}\n";
+    }
+}
+echo sprintf("%d tests, %d failed\n", count($tests), $failed);
+exit($failed === 0 ? 0 : 1);
