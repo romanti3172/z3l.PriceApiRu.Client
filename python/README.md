@@ -1,7 +1,7 @@
 # z3l-priceapiru-client — клиент PriceAPI для Python
 
 Цена, наличие, фото и характеристики товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
-Python 3.9+, без зависимостей.
+Python 3.10+, без зависимостей.
 
 ## Установка
 
