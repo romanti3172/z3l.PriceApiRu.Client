@@ -5,16 +5,23 @@
     "keywords": ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"],
     "homepage": "https://priceapi.ru/docs",
     "license": "MIT",
+    "support": {
+        "docs": "https://priceapi.ru/docs",
+        "source": "https://github.com/romanti3172/z3l.PriceApiRu.Client"
+    },
     "authors": [{ "name": "z3l" }],
     "require": {
         "php": ">=8.1",
         "ext-curl": "*",
         "ext-json": "*"
     },
+    "archive": {
+        "exclude": ["/csharp", "/python", "/typescript", "/go", "/1c", "/.github", "/php/tests"]
+    },
     "autoload": {
-        "classmap": ["src/"]
+        "classmap": ["php/src/"]
     },
     "scripts": {
-        "test": "php tests/run.php"
+        "test": "php php/tests/run.php"
     }
 }

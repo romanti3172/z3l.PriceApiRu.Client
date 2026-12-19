@@ -7,7 +7,7 @@ name = "z3l-priceapiru-client"
 version = "1.0.0"
 description = "Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке; сам дожидается загрузки страницы"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = "MIT"
 authors = [{ name = "z3l" }]
 keywords = ["price", "priceapi", "scraping", "ecommerce", "marketplace", "wildberries", "ozon"]

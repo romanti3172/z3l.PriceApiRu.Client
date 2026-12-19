@@ -54,9 +54,16 @@ API отдаёт цену, старую цену, валюту, наличие, 
 cd csharp && dotnet test
 cd python && python -m unittest discover -s tests
 cd typescript && npm install && npm test
-cd php && php tests/run.php
+php php/tests/run.php
 cd go && go test ./...
 ```
+
+## Выпуск
+
+Одна версия на все пакеты. Поднять версию в `csharp/src/z3l.PriceApiRu.Client/z3l.PriceApiRu.Client.csproj`,
+`python/pyproject.toml`, `python/src/priceapiru/__init__.py`, `typescript/package.json`, дописать CHANGELOG.md,
+закоммитить и запушить теги `vX.Y.Z` и `go/vX.Y.Z`. Workflow publish.yml публикует NuGet, PyPI и npm;
+Packagist и Go забирают тег сами.
 
 ## Лицензия
 

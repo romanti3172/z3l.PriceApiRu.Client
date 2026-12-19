@@ -1,0 +1,121 @@
+name: publish
+
+# Публикует пакеты по тегу версии (v1.0.0) или вручную (Actions → publish → Run workflow на теге).
+# Ключи в репозитории не хранятся: NuGet, PyPI и npm выдают короткоживущий ключ через OIDC-токен GitHub
+# (trusted publishing), если на сайте реестра этот репозиторий и workflow publish.yml указаны как издатель:
+#   NuGet — политика trusted publishing: владелец romanti3172, репозиторий z3l.PriceApiRu.Client, workflow publish.yml;
+#   PyPI  — trusted publisher проекта z3l-priceapiru-client: тот же репозиторий, publish.yml, окружение pypi;
+#   npm   — Trusted Publisher пакета z3l-priceapiru-client: тот же репозиторий, publish.yml, без окружения.
+# Packagist забирает новые теги сам через хук GitHub. Go-модулю в папке go нужен свой тег go/v1.0.0.
+#
+# Выпуск: поднять версию во всех манифестах (csproj, pyproject.toml, __init__.py, package.json),
+# закоммитить и запушить теги:
+#   git tag v1.0.1 && git tag go/v1.0.1 && git push origin v1.0.1 go/v1.0.1
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # проверяет, что версии во всех манифестах совпадают между собой и с тегом
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        shell: bash
+        run: |
+          cs=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' csharp/src/z3l.PriceApiRu.Client/z3l.PriceApiRu.Client.csproj)
+          py=$(sed -n 's/^version = "\(.*\)"/\1/p' python/pyproject.toml)
+          pyinit=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' python/src/priceapiru/__init__.py)
+          js=$(node -p "require('./typescript/package.json').version")
+          echo "csproj $cs, pyproject $py, __init__ $pyinit, package.json $js"
+          if [ "$cs" != "$py" ] || [ "$cs" != "$pyinit" ] || [ "$cs" != "$js" ]; then
+            echo "::error::версии в манифестах не совпадают"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "v$cs" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::тег $GITHUB_REF_NAME не совпадает с версией $cs"
+            exit 1
+          fi
+          echo "version=$cs" >> "$GITHUB_OUTPUT"
+
+  nuget:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            11.0.x
+      - run: dotnet test csharp/z3l.PriceApiRu.Client.slnx -c Release
+      - run: dotnet pack csharp/src/z3l.PriceApiRu.Client -c Release -o artifacts
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: romanti3172
+      - name: Push
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "artifacts/z3l.PriceApiRu.Client.${{ needs.version.outputs.version }}.nupkg" \
+            --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nuget
+          path: artifacts/*
+
+  pypi:
+    needs: version
+    runs-on: ubuntu-latest
+    environment: pypi
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m unittest discover -s tests
+        working-directory: python
+      - run: python -m pip install build && python -m build
+        working-directory: python
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: python/dist
+          skip-existing: true
+
+  npm:
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      # trusted publishing работает с npm 11.5.1 и новее
+      - run: npm install -g npm@^11.5.1
+      - run: npm ci
+      - name: Publish
+        shell: bash
+        run: |
+          v=${{ needs.version.outputs.version }}
+          if npm view "z3l-priceapiru-client@$v" version >/dev/null 2>&1; then
+            echo "z3l-priceapiru-client $v уже есть в npm"
+            exit 0
+          fi
+          # prepublishOnly собирает пакет и прогоняет тесты
+          npm publish --access public --provenance
