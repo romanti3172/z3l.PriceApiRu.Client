@@ -69,11 +69,15 @@ public sealed class PriceApiClient : IDisposable
         if (ownsHttp) http.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
     }
 
-    /// <summary>Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.</summary>
+    /// <summary>
+    /// Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
+    /// Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: Price = null, PriceError
+    /// говорит почему, остальные поля — что нашлось; лимит такой ответ не тратит.
+    /// </summary>
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>
-    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет цены.</exception>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...).</exception>
     /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
     /// <exception cref="PriceApiException">Любая другая ошибка: invalid_key, no_subscription, quota_exceeded, invalid_url...</exception>
     public Task<PriceResult> GetPriceAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -87,7 +91,8 @@ public sealed class PriceApiClient : IDisposable
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>
-    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет описания (no_details, не тратит лимит).</exception>
+    /// <remarks>Страница загрузилась, а описания на ней нет — обычный ответ с Details = null, лимит не тратит.</remarks>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или это не страница товара.</exception>
     /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
     /// <exception cref="PriceApiException">Любая другая ошибка.</exception>
     public Task<DetailsResult> GetDetailsAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -100,7 +105,8 @@ public sealed class PriceApiClient : IDisposable
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>
-    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет ни цены, ни описания.</exception>
+    /// <remarks>Нет ни цены, ни описания — тоже обычный ответ: Price и Details null, PriceError говорит почему; лимит не тратит.</remarks>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или это не страница товара.</exception>
     /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
     /// <exception cref="PriceApiException">Любая другая ошибка.</exception>
     public Task<ProductResult> GetProductAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -114,7 +120,15 @@ public sealed class PriceApiClient : IDisposable
         var body = await SendAsync(HttpMethod.Post, path,
             wait => new { url, max_age = options?.MaxAge, wait, city = options?.City },
             deadline, cancellationToken).ConfigureAwait(false);
-        return Parse<T>(body);
+        var result = Parse<T>(body);
+        // a page read without a price (or a description) comes as 422 with what was found: an answer all the same, the
+        // reason in price_error
+        if (ReadError(body) is { } error)
+        {
+            if (result is PriceResult price) price.PriceError ??= error;
+            else if (result is ProductResult product) product.PriceError ??= error;
+        }
+        return result;
     }
 
     /// <summary>
@@ -253,6 +267,8 @@ public sealed class PriceApiClient : IDisposable
             }
 
             if (status == 200) return text;
+            // 422 of a product page that loaded: the answer with what was found on it (a price on request, no description)
+            if (status == 422 && ProductPaths.Contains(path) && PageRead(text)) return text;
 
             var error = ReadError(text);
             var retryAfter = ReadRetryAfter(text) ?? retryAfterHeader;
@@ -294,18 +310,28 @@ public sealed class PriceApiClient : IDisposable
     /// <summary>Пути запросов по ссылке на товар: их 422 несёт то, что нашлось на странице.</summary>
     static readonly HashSet<string> ProductPaths = new() { "/v1/price", "/v1/details", "/v1/product" };
 
-    /// <summary>Исключение по ответу с ошибкой; для 422 товара — с тем, что нашлось на странице.</summary>
-    static PriceApiException Error(int status, ApiErrorInfo? error, string text, bool pricePage)
+    /// <summary>Исключение по ответу с ошибкой; для 422 товара — с заголовком загруженной страницы.</summary>
+    static PriceApiException Error(int status, ApiErrorInfo? error, string text, bool productPage)
     {
         var code = error?.Code is { Length: > 0 } c ? c : "http_" + status;
         var message = $"PriceAPI {status} {code}: {error?.Message ?? Short(text)}";
-        if (status == 422 && pricePage)
+        return status == 422 && productPage
+            ? new PriceApiPageException(code, message, error?.PageTitle, text)
+            : new PriceApiException(status, code, message, text);
+    }
+
+    /// <summary>
+    /// true — 422 о странице товара, которая загрузилась, но без цены или описания: в ответе есть поле title
+    /// (у страницы, что не загрузилась, его нет).
+    /// </summary>
+    static bool PageRead(string text)
+    {
+        try
         {
-            ProductResult? partial = null;
-            try { partial = JsonSerializer.Deserialize<ProductResult>(text, Json); } catch (JsonException) { }
-            return new PriceApiPageException(code, message, partial, error?.PageTitle, text);
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("title", out _);
         }
-        return new PriceApiException(status, code, message, text);
+        catch (JsonException) { return false; }
     }
 
     /// <summary>Объект error из ответа, если он есть.</summary>

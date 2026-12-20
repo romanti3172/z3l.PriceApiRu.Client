@@ -162,6 +162,9 @@ class Price:
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе; None на сайте самого магазина или если страница не сообщает
     source: Optional[str] = None  # откуда цена: jsonld, microdata, meta, site, vision
+    # почему нет цены, если страница загрузилась без неё: no_price («цена по запросу»), price_not_in_text...
+    # Такой ответ лимит не тратит: price None, остальные поля — что нашлось на странице. None, если цена есть.
+    price_error: Optional["ErrorInfo"] = None
     city: Optional[str] = None  # город, для которого цена
     checked_at: Optional[str] = None  # когда загружена страница, ISO 8601, UTC
     cached: bool = False  # ответ из сохранённой загрузки
@@ -170,7 +173,9 @@ class Price:
     @classmethod
     def from_json(cls, data: dict) -> "Price":
         """Создаёт Price из объекта JSON."""
-        return _build(cls, data)
+        p = _build(cls, data)
+        p.price_error = _build(ErrorInfo, data.get("price_error"))
+        return p
 
 
 @dataclass
@@ -179,7 +184,7 @@ class ErrorInfo:
 
     code: str = ""  # no_price, no_details, not_loaded, invalid_url...
     message: Optional[str] = None
-    page_title: Optional[str] = None  # заголовок страницы без цены
+    page_title: Optional[str] = None  # заголовок загруженной страницы (<title>)
 
 
 @dataclass
@@ -190,7 +195,9 @@ class DetailsResult:
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе
     currency: Optional[str] = None  # валюта цен размеров и предложений; None, если на странице нет цены
-    details: Optional[Details] = None  # фото, описание, характеристики, размеры, предложения продавцов
+    # фото, описание, характеристики, размеры, предложения продавцов; None, если страница загрузилась,
+    # а описания на ней нет (такой ответ лимит не тратит)
+    details: Optional[Details] = None
     city: Optional[str] = None
     checked_at: Optional[str] = None
     cached: bool = False
@@ -220,7 +227,8 @@ class Product:
     seller: Optional[str] = None  # продавец на маркетплейсе
     source: Optional[str] = None  # откуда цена; None, если цены нет
     details: Optional[Details] = None  # None, если описания нет
-    price_error: Optional[ErrorInfo] = None  # почему нет цены: no_price, price_not_in_text...
+    # почему нет цены: no_price, price_not_in_text...; нет ни цены, ни описания — ответ лимит не тратит
+    price_error: Optional[ErrorInfo] = None
     city: Optional[str] = None
     checked_at: Optional[str] = None
     cached: bool = False
@@ -388,16 +396,15 @@ class PriceApiError(Exception):
 
 
 class PageError(PriceApiError):
-    """422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (price), описания
-    (details, код no_details) или ни того, ни другого (product).
+    """422 запроса по ссылке на товар: страница не загрузилась (not_loaded, no_answer, too_large), это защита
+    от ботов (invalid_page) или сайт говорит, что такой страницы нет (not_found).
 
-    В ``partial`` (:class:`Product`) — то, что нашлось на загрузившейся странице: название, наличие,
-    продавец, для details и product ещё и описание; None, если страница не загрузилась.
+    Страница, которая загрузилась без цены или описания, — не исключение, а обычный ответ
+    (см. ``Price.price_error``). В ``page_title`` — заголовок того, что загрузилось вместо товара.
     """
 
-    def __init__(self, code: str, message: str, partial: Optional["Product"], page_title: Optional[str], body: Optional[dict]):
+    def __init__(self, code: str, message: str, page_title: Optional[str], body: Optional[dict]):
         super().__init__(422, code, message, body)
-        self.partial = partial
         self.page_title = page_title
 
 
@@ -468,15 +475,22 @@ class PriceApiClient:
     def price(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Price:
         """Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
 
+        Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: ``price`` None,
+        ``price_error`` говорит почему, остальные поля — что нашлось; лимит такой ответ не тратит.
+
         :param url: ссылка на страницу товара
         :param max_age: сколько секунд сохранённый ответ считается свежим (300..604800)
         :param city: ключ города, см. :meth:`sites`
         :param timeout: сколько всего ждать, секунд; по умолчанию — таймаут клиента
-        :raises PageError: 422, страница не загрузилась или на ней нет цены (в ``partial`` — название, наличие, продавец)
+        :raises PageError: 422, страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...)
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
         :raises PriceApiError: любая другая ошибка
         """
-        return Price.from_json(self._product_page("/v1/price", url, max_age, city, timeout))
+        data = self._product_page("/v1/price", url, max_age, city, timeout)
+        price = Price.from_json(data)
+        if price.price_error is None:
+            price.price_error = _build(ErrorInfo, data.get("error"))
+        return price
 
     def details(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> DetailsResult:
         """Описание товара по ссылке (POST /v1/details). Тратит 1 запрос.
@@ -485,7 +499,9 @@ class PriceApiClient:
         и наличием, предложения других продавцов. Та же загрузка страницы, что и для цены: после :meth:`price`
         той же ссылки ответ приходит сразу.
 
-        :raises PageError: 422, страница не загрузилась или на ней нет описания (no_details, не тратит лимит)
+        Страница загрузилась, а описания на ней нет — обычный ответ с ``details`` None, лимит не тратит.
+
+        :raises PageError: 422, страница не загрузилась или это не страница товара
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
         :raises PriceApiError: любая другая ошибка
         """
@@ -497,11 +513,18 @@ class PriceApiClient:
         Тратит 1 запрос за цену и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть,
         ``price`` равно None, а ``price_error`` говорит почему.
 
-        :raises PageError: 422, страница не загрузилась или на ней нет ни цены, ни описания
+        Нет ни цены, ни описания — тоже обычный ответ: ``price`` и ``details`` None, ``price_error`` говорит
+        почему; лимит не тратит.
+
+        :raises PageError: 422, страница не загрузилась или это не страница товара
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
         :raises PriceApiError: любая другая ошибка
         """
-        return Product.from_json(self._product_page("/v1/product", url, max_age, city, timeout))
+        data = self._product_page("/v1/product", url, max_age, city, timeout)
+        product = Product.from_json(data)
+        if product.price_error is None:
+            product.price_error = _build(ErrorInfo, data.get("error"))
+        return product
 
     def _product_page(self, path: str, url: str, max_age: Optional[int], city: Optional[str], timeout: Optional[float]) -> dict:
         """Один запрос по ссылке на товар: /v1/price, /v1/details или /v1/product."""
@@ -627,6 +650,10 @@ class PriceApiClient:
                 if not isinstance(data, dict):
                     raise PriceApiError(200, "invalid_answer", "PriceAPI: ответ — не JSON: " + _short(raw))
                 return data
+            # 422 о странице товара, которая загрузилась без цены или описания: в ответе есть title (у страницы,
+            # что не загрузилась, его нет) — это обычный ответ с тем, что нашлось
+            if status == 422 and path in _PRODUCT_PATHS and isinstance(data, dict) and "title" in data:
+                return data
 
             error = data.get("error") if isinstance(data, dict) and isinstance(data.get("error"), dict) else {}
             retry_after = _retry_after(data, response_headers)
@@ -676,16 +703,15 @@ def _short(raw: bytes) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
-# Пути запросов по ссылке на товар: их 422 несёт то, что нашлось на странице.
+# Пути запросов по ссылке на товар: их 422 о загрузившейся странице — обычный ответ, остальные — PageError.
 _PRODUCT_PATHS = ("/v1/price", "/v1/details", "/v1/product")
 
 
 def _error(status: int, error: dict, data: Any, raw: bytes, path: str) -> PriceApiError:
-    """Исключение по ответу с ошибкой; для 422 товара — с тем, что нашлось на странице."""
+    """Исключение по ответу с ошибкой; для 422 товара — PageError с заголовком загруженной страницы."""
     code = error.get("code") or f"http_{status}"
     message = f"PriceAPI {status} {code}: {error.get('message') or _short(raw)}"
     body = data if isinstance(data, dict) else None
     if status == 422 and path in _PRODUCT_PATHS:
-        partial = Product.from_json(body) if body else None
-        return PageError(code, message, partial, error.get("page_title"), body)
+        return PageError(code, message, error.get("page_title"), body)
     return PriceApiError(status, code, message, body)

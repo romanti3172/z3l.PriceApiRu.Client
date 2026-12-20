@@ -88,18 +88,29 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(e.exception.code, "timeout")
         self.assertEqual(len(self.fake.requests), 3)
 
-    def test_no_price_is_a_page_error_with_what_was_found(self):
-        """Нет цены — исключение с тем, что нашлось на странице."""
+    def test_no_price_is_an_answer_with_price_error(self):
+        """Нет цены — обычный ответ: price None, причина в price_error, остальное — что нашлось на странице."""
         self.fake.add(422, {"url": URL, "price": None, "stock": "in_stock", "title": "Price on request",
                             "seller": None,
                             "error": {"code": "no_price", "message": "No price", "page_title": "Price on request"}})
+        p = self.fake.client().price(URL)
+        self.assertIsNone(p.price)
+        self.assertEqual(p.price_error.code, "no_price")
+        self.assertEqual(p.price_error.page_title, "Price on request")
+        self.assertEqual(p.title, "Price on request")
+        self.assertEqual(p.stock, Stock.IN_STOCK)
+        self.assertEqual(len(self.fake.requests), 1)
+
+    def test_page_not_loaded_is_a_page_error(self):
+        """Страница не загрузилась — PageError с заголовком того, что пришло."""
+        self.fake.add(422, {"url": URL, "error": {"code": "invalid_page", "message": "Bot protection", "page_title": "Just a moment..."},
+                            "cached": False})
         with self.assertRaises(PageError) as e:
             self.fake.client().price(URL)
-        self.assertEqual(e.exception.code, "no_price")
-        self.assertEqual(e.exception.partial.title, "Price on request")
-        self.assertEqual(e.exception.partial.stock, Stock.IN_STOCK)
-        self.assertIsNone(e.exception.partial.price)
-        self.assertEqual(len(self.fake.requests), 1)
+        self.assertEqual(e.exception.status, 422)
+        self.assertEqual(e.exception.code, "invalid_page")
+        self.assertEqual(e.exception.page_title, "Just a moment...")
+        self.assertFalse(hasattr(e.exception, "partial"))
 
     def test_details_reads_variants_and_offers(self):
         """Описание: размеры, предложения, таблицы; запрос — POST /v1/details."""
@@ -135,15 +146,23 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(o.price, 2100)
         self.assertTrue(d.cached)
 
-    def test_details_no_details_is_a_page_error(self):
-        """Страница без описания — PageError no_details с полями цены."""
+    def test_details_no_details_is_an_answer_without_details(self):
+        """Страница без описания — обычный ответ с details None."""
         self.fake.add(422, {"url": URL, "currency": "RUB", "title": "Phone", "seller": None, "details": None, "city": None,
                             "error": {"code": "no_details", "message": "No description"}, "cached": False})
-        with self.assertRaises(PageError) as e:
-            self.fake.client().details(URL)
-        self.assertEqual(e.exception.code, "no_details")
-        self.assertEqual(e.exception.partial.title, "Phone")
-        self.assertIsNone(e.exception.partial.details)
+        d = self.fake.client().details(URL)
+        self.assertEqual(d.title, "Phone")
+        self.assertIsNone(d.details)
+
+    def test_product_without_price_and_details_is_an_answer(self):
+        """Ни цены, ни описания — обычный ответ product с price_error из error."""
+        self.fake.add(422, {"url": URL, "price": None, "currency": None, "stock": "on_order", "title": "Fan", "seller": None,
+                            "details": None, "city": None, "error": {"code": "no_price", "message": "Price on request"}, "cached": False})
+        p = self.fake.client().product(URL)
+        self.assertIsNone(p.price)
+        self.assertIsNone(p.details)
+        self.assertEqual(p.stock, Stock.ON_ORDER)
+        self.assertEqual(p.price_error.code, "no_price")
 
     def test_product_without_a_price_has_price_error_and_details(self):
         """Цена и описание: без цены price None и price_error."""

@@ -12,7 +12,7 @@ pip install z3l-priceapiru-client
 ## Цена по ссылке
 
 Клиент сам дожидается загрузки страницы. Пока API отвечает `202 pending`, клиент спит `retry_after`
-секунд и повторяет запрос. Наружу приходит либо цена, либо исключение.
+секунд и повторяет запрос. Наружу приходит либо ответ, либо исключение.
 
 ```python
 from priceapiru import PriceApiClient, PageError, PendingTimeout, PriceApiError, Stock
@@ -21,18 +21,25 @@ api = PriceApiClient("pa_ваш_ключ", timeout=180)  # timeout: скольк
 
 try:
     p = api.price("https://www.wildberries.ru/catalog/1859943327/detail.aspx")
-    print(p.title, p.price, p.currency, "было", p.old_price, p.stock, "продавец", p.seller)
+    if p.price is None and p.price_error:
+        # страница загрузилась, но цены нет («цена по запросу»): название, наличие, продавец — в ответе
+        print("нет цены:", p.price_error.code, p.title, p.stock)
+    else:
+        print(p.title, p.price, p.currency, "было", p.old_price, p.stock, "продавец", p.seller)
     if p.stock == Stock.IN_STOCK:
         print("можно купить")
 except PageError as e:
-    # страница не загрузилась (not_loaded...) или на ней нет цены (no_price): название, наличие, продавец — в e.partial
-    print("нет цены:", e.code, e.partial.title if e.partial else None)
+    # страница не загрузилась (not_loaded), защита от ботов (invalid_page), страницы нет (not_found)
+    print("страница не загрузилась:", e.code, e.page_title)
 except PendingTimeout:
     print("страница не успела загрузиться — повторите позже")
 except PriceApiError as e:
     # e.status и e.code: 401 invalid_key, 402 no_subscription, 429 quota_exceeded, 400 invalid_url...
     print(e)
 ```
+
+Страница без цены — обычный ответ с `price = None` и причиной в `price_error` (`no_price`,
+`price_not_in_text`...); лимит такой ответ не тратит. `price = None` без `price_error` — товара нет в наличии.
 
 `stock` — одно из `in_stock`, `on_order` (под заказ), `in_transit` (в пути), `offline_only` (только в магазинах
 сети), `out_of_stock`, `unknown`; константы — в `Stock`.
@@ -42,7 +49,8 @@ except PriceApiError as e:
 `api.details(url)` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
 с ценой и наличием, предложения других продавцов. `api.product(url)` — цена и описание одним ответом.
 Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
-Цена и описание тратят по 1 запросу; страница без описания — `PageError` с кодом `no_details`, бесплатно.
+Цена и описание тратят по 1 запросу. Страница без описания — обычный ответ с `details = None`, бесплатно;
+в `product` без цены `price = None` и `price_error` говорит почему.
 
 ```python
 d = api.details(url)

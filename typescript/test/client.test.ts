@@ -64,13 +64,31 @@ test("pending дольше таймаута — ошибка timeout", async () 
   assert.equal(f.requests.length, 3);
 });
 
-test("нет цены — PageError с тем, что нашлось на странице", async () => {
+test("нет цены — обычный ответ: price null, причина в price_error", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, price: null, stock: "in_stock", title: "Price on request",
     seller: null, error: { code: "no_price", message: "No price", page_title: "Price on request" } } });
-  await assert.rejects(f.client().price(URL_), (e: unknown) =>
-    e instanceof PageError && e.code === "no_price" && e.partial?.title === "Price on request" && e.partial?.stock === Stock.InStock);
+  const p = await f.client().price(URL_);
+  assert.equal(p.price, null);
+  assert.equal(p.price_error?.code, "no_price");
+  assert.equal(p.price_error?.page_title, "Price on request");
+  assert.equal(p.title, "Price on request");
+  assert.equal(p.stock, Stock.InStock);
+  assert.ok(!("error" in p));
   assert.equal(f.requests.length, 1);
+});
+
+test("страница не загрузилась — PageError с заголовком того, что пришло", async () => {
+  const f = fake();
+  f.answers.push({ status: 422, body: { url: URL_, error: { code: "invalid_page", message: "Bot protection", page_title: "Just a moment..." }, cached: false } });
+  await assert.rejects(f.client().price(URL_), (e: unknown) =>
+    e instanceof PageError && e.status === 422 && e.code === "invalid_page" && e.pageTitle === "Just a moment..." && !("partial" in e));
+});
+
+test("ответ с ценой — price_error null", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { url: URL_, price: 100, currency: "RUB", stock: "in_stock", title: "X", seller: null, source: "jsonld", cached: false } });
+  assert.equal((await f.client().price(URL_)).price_error, null);
 });
 
 test("описание: размеры, предложения, таблицы; запрос — POST /v1/details", async () => {
@@ -101,12 +119,24 @@ test("описание: размеры, предложения, таблицы; 
   assert.equal(o.price, 2100);
 });
 
-test("страница без описания — PageError no_details", async () => {
+test("страница без описания — обычный ответ с details null", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, currency: "RUB", title: "Phone", seller: null, details: null, city: null,
     error: { code: "no_details", message: "No description" }, cached: false } });
-  await assert.rejects(f.client().details(URL_), (e: unknown) =>
-    e instanceof PageError && e.code === "no_details" && e.partial?.title === "Phone" && e.partial?.details === null);
+  const d = await f.client().details(URL_);
+  assert.equal(d.title, "Phone");
+  assert.equal(d.details, null);
+});
+
+test("ни цены, ни описания — обычный ответ product с price_error из error", async () => {
+  const f = fake();
+  f.answers.push({ status: 422, body: { url: URL_, price: null, currency: null, stock: "on_order", title: "Fan", seller: null, details: null,
+    city: null, error: { code: "no_price", message: "Price on request" }, cached: false } });
+  const p = await f.client().product(URL_);
+  assert.equal(p.price, null);
+  assert.equal(p.details, null);
+  assert.equal(p.stock, Stock.OnOrder);
+  assert.equal(p.price_error?.code, "no_price");
 });
 
 test("цена и описание: без цены price null и price_error", async () => {

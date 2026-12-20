@@ -33,8 +33,8 @@ func main() {
 		switch {
 		case e.IsTimeout():
 			fmt.Println("страница не успела загрузиться — повторите позже")
-		case e.Status == 422: // no_price, not_loaded...: название, наличие, продавец — в e.Partial
-			fmt.Println("нет цены:", e.Code)
+		case e.Status == 422: // страница не загрузилась (not_loaded), защита от ботов (invalid_page), нет такой (not_found)
+			fmt.Println("не загрузилась:", e.Code, e.PageTitle)
 		default: // 401 invalid_key, 402 no_subscription, 429 quota_exceeded...
 			fmt.Println(e)
 		}
@@ -42,7 +42,10 @@ func main() {
 	} else if err != nil {
 		panic(err) // отмена контекста
 	}
-	if p.Price != nil {
+	if p.PriceError != nil {
+		// страница загрузилась, но цены нет («цена по запросу»); лимит такой ответ не тратит
+		fmt.Println("нет цены:", p.PriceError.Code, p.Stock)
+	} else if p.Price != nil {
 		fmt.Println(*p.Title, *p.Price, *p.Currency, p.Stock)
 	}
 	if p.Seller != nil {
@@ -62,7 +65,8 @@ func main() {
 `Details` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
 с ценой и наличием, предложения других продавцов. `Product` — цена и описание одним ответом.
 Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
-Цена и описание тратят по 1 запросу; страница без описания — `*priceapi.Error` с кодом `no_details`, бесплатно.
+Цена и описание тратят по 1 запросу. Страница без описания — обычный ответ с `Details == nil`, бесплатно;
+в `Product` без цены — `Price == nil` и `PriceError` с причиной.
 
 ```go
 d, err := api.Details(ctx, url, nil)

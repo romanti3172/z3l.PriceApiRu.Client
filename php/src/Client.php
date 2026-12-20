@@ -60,12 +60,14 @@ final class Client
 
     /**
      * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
+     * Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: price = null, price_error
+     * (code, message, page_title) говорит почему, остальные поля — что нашлось на странице; лимит он не тратит.
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, city?:?string, checked_at:string, cached:bool}
+     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, price_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, checked_at:string, cached:bool}
      *   stock — одно из констант Stock: in_stock, on_order, in_transit, offline_only, out_of_stock, unknown
-     * @throws PageException 422: страница не загрузилась или на ней нет цены (в getPartial() — название, наличие, продавец)
+     * @throws PageException 422: страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...)
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
      */
@@ -82,8 +84,9 @@ final class Client
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
      * @return array{url:string, title:?string, seller:?string, currency:?string, details:?array{image:?string, images:?list<string>, description:?string, brand:?string, mpn:?string, sku:?string, categories:?list<string>, specs:?list<array{name:string, value:string}>, tables:?list<array{title:?string, columns:list<string>, rows:list<list<string>>}>, variants:?list<array{url:?string, color:?string, size:?string, size_alt:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int, image:?string}>, offers:?list<array{url:?string, seller:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int}>}, city?:?string, checked_at:string, cached:bool}
-     *   цены размеров и предложений — в валюте currency
-     * @throws PageException 422: страница не загрузилась или на ней нет описания (no_details, не тратит лимит)
+     *   цены размеров и предложений — в валюте currency; страница загрузилась, а описания нет — обычный ответ
+     *   с details = null, лимит не тратит
+     * @throws PageException 422: страница не загрузилась или это не страница товара
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
      */
@@ -100,7 +103,8 @@ final class Client
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
      * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, details:?array<string,mixed>, price_error:?array{code:string, message:?string}, city?:?string, checked_at:string, cached:bool}
-     * @throws PageException 422: страница не загрузилась или на ней нет ни цены, ни описания
+     *   нет ни цены, ни описания — тоже обычный ответ: price и details null, price_error говорит почему; лимит не тратит
+     * @throws PageException 422: страница не загрузилась или это не страница товара
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
      */
@@ -120,9 +124,17 @@ final class Client
         if ($url === '') {
             throw new \InvalidArgumentException('Нужна ссылка');
         }
-        return $this->send('POST', $path, fn (int $wait) => [
+        $data = $this->send('POST', $path, fn (int $wait) => [
             'url' => $url, 'max_age' => $options['max_age'] ?? null, 'wait' => $wait, 'city' => $options['city'] ?? null,
         ], $this->deadline($options['timeout'] ?? null));
+        // страница загрузилась без цены (или описания): приходит 422 с тем, что нашлось, — это ответ, причина в price_error
+        if (is_array($data['error'] ?? null)) {
+            if ($path !== '/v1/details' && ($data['price_error'] ?? null) === null) {
+                $data['price_error'] = $data['error'];
+            }
+            unset($data['error']);
+        }
+        return $data;
     }
 
     /**
@@ -314,6 +326,10 @@ final class Client
             }
 
             $data = is_array($data) ? $data : [];
+            // 422 о странице товара, которая загрузилась без цены или описания (в ответе есть title): это ответ
+            if ($status === 422 && in_array($path, self::PRODUCT_PATHS, true) && array_key_exists('title', $data)) {
+                return $data;
+            }
             $error = is_array($data['error'] ?? null) ? $data['error'] : [];
             $retryAfter = null;
             if (is_int($data['retry_after'] ?? null) || is_float($data['retry_after'] ?? null)) {
@@ -344,13 +360,16 @@ final class Client
         }
     }
 
-    /** Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице. */
+    /** Пути запросов по ссылке на товар. */
+    private const PRODUCT_PATHS = ['/v1/price', '/v1/details', '/v1/product'];
+
+    /** Исключение по ответу с ошибкой; для 422 товара — с заголовком загруженной страницы. */
     private static function error(int $status, array $error, array $data, string $text, string $path): PriceApiException
     {
         $code = (string) (($error['code'] ?? '') !== '' ? $error['code'] : 'http_' . $status);
         $message = sprintf('PriceAPI %d %s: %s', $status, $code, $error['message'] ?? self::short($text));
-        if ($status === 422 && in_array($path, ['/v1/price', '/v1/details', '/v1/product'], true)) {
-            return new PageException($code, $message, isset($data['url']) ? $data : null, $error['page_title'] ?? null, $data);
+        if ($status === 422 && in_array($path, self::PRODUCT_PATHS, true)) {
+            return new PageException($code, $message, $error['page_title'] ?? null, $data);
         }
         return new PriceApiException($status, $code, $message, $data);
     }

@@ -94,17 +94,20 @@ type Offer struct {
 
 // Price — ответ /v1/price: цена товара по ссылке.
 type Price struct {
-	URL       string     `json:"url"`
-	Price     *float64   `json:"price"`     // nil, если товара нет и цена не показана
-	OldPrice  *float64   `json:"old_price"` // зачёркнутая цена до скидки, nil, если её нет
-	Currency  *string    `json:"currency"`  // код валюты ISO 4217
-	Stock     string     `json:"stock"`     // in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (константы Stock*)
-	Title     *string    `json:"title"`
-	Seller    *string    `json:"seller"` // продавец на маркетплейсе; nil на сайте самого магазина или если страница не сообщает
-	Source    string     `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision
-	City      *string    `json:"city"`
-	CheckedAt *time.Time `json:"checked_at"`
-	Cached    bool       `json:"cached"`
+	URL      string   `json:"url"`
+	Price    *float64 `json:"price"`     // nil, если товара нет и цена не показана
+	OldPrice *float64 `json:"old_price"` // зачёркнутая цена до скидки, nil, если её нет
+	Currency *string  `json:"currency"`  // код валюты ISO 4217
+	Stock    string   `json:"stock"`     // in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (константы Stock*)
+	Title    *string  `json:"title"`
+	Seller   *string  `json:"seller"` // продавец на маркетплейсе; nil на сайте самого магазина или если страница не сообщает
+	Source   string   `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision
+	// PriceError — почему нет цены, если страница загрузилась, а цены на ней нет: no_price («цена по запросу»),
+	// price_not_in_text... Такой ответ лимит не тратит; Price = nil, остальное — что нашлось. nil, если цена есть.
+	PriceError *ErrorInfo `json:"price_error"`
+	City       *string    `json:"city"`
+	CheckedAt  *time.Time `json:"checked_at"`
+	Cached     bool       `json:"cached"`
 }
 
 // DetailsResult — ответ /v1/details: описание товара из той же загрузки страницы, что и цена.
@@ -231,9 +234,9 @@ type Error struct {
 	Code    string // код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, no_details, timeout...
 	Message string
 	Body    []byte // ответ с ошибкой как есть
-	// Partial — при 422 от Price, Details и Product на загрузившейся странице: без цены — название, наличие,
-	// продавец (у Details и Product ещё и описание); при no_details — поля цены.
-	Partial *Product
+	// PageTitle — при 422 от Price, Details и Product (страница не загрузилась, защита от ботов, нет такой
+	// страницы): заголовок загруженной страницы, если он есть — видно, что пришло вместо товара.
+	PageTitle *string
 	// PartialResults — при таймауте Prices: готовые ссылки (ok или error).
 	PartialResults []PricesItem
 	err            error
@@ -322,7 +325,9 @@ type ListOptions struct {
 }
 
 // Price возвращает цену, наличие, название и продавца товара по ссылке на его страницу (POST /v1/price).
-// Тратит 1 запрос. Страница, которая не загрузилась или где нет цены, — *Error со Status 422 (в Partial — что нашлось).
+// Тратит 1 запрос. Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ:
+// Price = nil, PriceError говорит почему, остальное — что нашлось; лимит он не тратит. Страница, которая не
+// загрузилась или не товар (not_loaded, invalid_page, not_found...), — *Error со Status 422.
 func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Price, error) {
 	return productPage[Price](ctx, c, "/v1/price", url, opt)
 }
@@ -330,14 +335,14 @@ func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Pri
 // Details возвращает описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории,
 // характеристики, таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов.
 // Та же загрузка страницы, что и для цены: после Price той же ссылки ответ приходит сразу. Тратит 1 запрос.
-// Страница без описания — *Error со Status 422 и Code "no_details" (не тратит лимит).
+// Страница загрузилась, а описания нет — обычный ответ с Details = nil (не тратит лимит).
 func (c *Client) Details(ctx context.Context, url string, opt *PriceOptions) (*DetailsResult, error) {
 	return productPage[DetailsResult](ctx, c, "/v1/details", url, opt)
 }
 
 // Product возвращает цену и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену
 // и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть, Price = nil и PriceError
-// говорит почему; нет ни того, ни другого — *Error со Status 422.
+// говорит почему; нет ни того, ни другого — тоже ответ: Price и Details nil, PriceError с причиной (лимит не тратит).
 func (c *Client) Product(ctx context.Context, url string, opt *PriceOptions) (*Product, error) {
 	return productPage[Product](ctx, c, "/v1/product", url, opt)
 }
@@ -352,9 +357,39 @@ func productPage[T any](ctx context.Context, c *Client, path, url string, opt *P
 		return map[string]any{"url": url, "wait": wait, "max_age": omit(opt.MaxAge), "city": omitS(opt.City)}
 	}, c.deadline(opt.Timeout), &p)
 	if err != nil {
-		return nil, err
+		var page *pageRead
+		if !errors.As(err, &page) {
+			return nil, err
+		}
+		// страница загрузилась без цены (или описания): 422 с тем, что нашлось, — это ответ, причина в PriceError
+		if err := json.Unmarshal(page.text, &p); err != nil {
+			return nil, &Error{Status: 422, Code: "invalid_answer", Message: "PriceAPI: ответ — не тот JSON, что ожидался: " + short(page.text), Body: page.text, err: err}
+		}
+		switch r := any(&p).(type) {
+		case *Price:
+			if r.PriceError == nil {
+				r.PriceError = page.info
+			}
+		case *Product:
+			if r.PriceError == nil {
+				r.PriceError = page.info
+			}
+		}
 	}
 	return &p, nil
+}
+
+// pageRead — 422 о странице товара, которая загрузилась без цены или описания: не ошибка, а ответ.
+type pageRead struct {
+	text []byte
+	info *ErrorInfo
+}
+
+func (p *pageRead) Error() string { return "page read without a price" }
+
+// isProductPath — запрос по ссылке на товар.
+func isProductPath(path string) bool {
+	return path == "/v1/price" || path == "/v1/details" || path == "/v1/product"
 }
 
 // Prices возвращает цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется
@@ -617,6 +652,16 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 			info = *answer.Error
 		}
 
+		// 422 о странице товара, которая загрузилась без цены или описания (в ответе есть title): это ответ
+		if status == http.StatusUnprocessableEntity && isProductPath(path) {
+			var keys map[string]json.RawMessage
+			if json.Unmarshal(text, &keys) == nil {
+				if _, ok := keys["title"]; ok {
+					return &pageRead{text: text, info: answer.Error}
+				}
+			}
+		}
+
 		if status == http.StatusAccepted {
 			// страница ещё грузится: ждём, сколько сказал API, и повторяем тот же запрос
 			pause := c.o.RetryDelay
@@ -655,7 +700,7 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 	}
 }
 
-// makeError — ошибка по ответу; для 422 товара — с тем, что нашлось на странице.
+// makeError — ошибка по ответу; для 422 товара — с заголовком загруженной страницы.
 func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 	code := info.Code
 	if code == "" {
@@ -666,11 +711,8 @@ func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 		msg = short(text)
 	}
 	e := &Error{Status: status, Code: code, Message: fmt.Sprintf("PriceAPI %d %s: %s", status, code, msg), Body: text}
-	if status == http.StatusUnprocessableEntity && (path == "/v1/price" || path == "/v1/details" || path == "/v1/product") {
-		var p Product
-		if json.Unmarshal(text, &p) == nil && p.URL != "" {
-			e.Partial = &p
-		}
+	if status == http.StatusUnprocessableEntity && isProductPath(path) {
+		e.PageTitle = info.PageTitle
 	}
 	return e
 }

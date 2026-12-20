@@ -23,6 +23,11 @@ public sealed class PriceResult
     [JsonPropertyName("seller")] public string? Seller { get; set; }
     /// <summary>Откуда взята цена: jsonld, microdata, meta, site (данные самого сайта) или vision (со снимка страницы).</summary>
     [JsonPropertyName("source")] public string? Source { get; set; }
+    /// <summary>
+    /// Почему нет цены, если страница загрузилась, а цены на ней нет: no_price («цена по запросу»), price_not_in_text...
+    /// Такой ответ лимит не тратит; Price = null, остальные поля — что нашлось на странице. null, если цена есть.
+    /// </summary>
+    [JsonPropertyName("price_error")] public ApiErrorInfo? PriceError { get; set; }
     /// <summary>Город, для которого цена; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
@@ -42,7 +47,10 @@ public sealed class DetailsResult
     [JsonPropertyName("seller")] public string? Seller { get; set; }
     /// <summary>Валюта цен размеров и предложений (ISO 4217); null, если на странице нет цены.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов.</summary>
+    /// <summary>
+    /// Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов; null, если страница загрузилась,
+    /// а описания на ней нет (такой ответ лимит не тратит).
+    /// </summary>
     [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
     /// <summary>Город, для которого цены; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
@@ -76,7 +84,7 @@ public sealed class ProductResult
     [JsonPropertyName("source")] public string? Source { get; set; }
     /// <summary>Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов; null, если описания нет.</summary>
     [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
-    /// <summary>Почему нет цены (no_price, price_not_in_text...); null, если цена есть.</summary>
+    /// <summary>Почему нет цены (no_price, price_not_in_text...); null, если цена есть. Нет ни цены, ни описания — ответ лимит не тратит.</summary>
     [JsonPropertyName("price_error")] public ApiErrorInfo? PriceError { get; set; }
     /// <summary>Город, для которого цена; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }

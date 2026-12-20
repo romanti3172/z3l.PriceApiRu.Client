@@ -89,23 +89,46 @@ public class PriceApiClientTests
         Assert.Equal(3, fake.Requests.Count); // в 0, 10 и 20 с; следующая пауза вышла бы за 25 с
     }
 
-    /// <summary>Нет цены — исключение с тем, что нашлось на странице.</summary>
+    /// <summary>Нет цены — обычный ответ: price null, причина в PriceError, остальное — что нашлось на странице.</summary>
     [Fact]
-    public async Task Price_no_price_is_a_page_exception_with_what_was_found()
+    public async Task Price_no_price_is_an_answer_with_price_error()
     {
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"stock":"in_stock","title":"Price on request",
              "seller":null,"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"},"cached":false}
             """, null));
 
+        var p = await Client().GetPriceAsync(Url);
+
+        Assert.Null(p.Price);
+        Assert.Equal("no_price", p.PriceError!.Code);
+        Assert.Equal("Price on request", p.PriceError.PageTitle);
+        Assert.Equal("Price on request", p.Title);
+        Assert.Equal(StockStates.InStock, p.Stock);
+        Assert.Single(fake.Requests);
+    }
+
+    /// <summary>Страница не загрузилась — исключение с заголовком того, что пришло.</summary>
+    [Fact]
+    public async Task Price_page_not_loaded_is_a_page_exception()
+    {
+        fake.Answers.Enqueue((422, """
+            {"url":"https://shop.example.ru/product/1","error":{"code":"invalid_page","message":"Bot protection","page_title":"Just a moment..."},"cached":false}
+            """, null));
+
         var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetPriceAsync(Url));
 
         Assert.Equal(422, e.StatusCode);
-        Assert.Equal("no_price", e.Code);
-        Assert.Equal("Price on request", e.Partial!.Title);
-        Assert.Equal(StockStates.InStock, e.Partial.Stock);
-        Assert.Null(e.Partial.Price);
-        Assert.Single(fake.Requests);
+        Assert.Equal("invalid_page", e.Code);
+        Assert.Equal("Just a moment...", e.PageTitle);
+    }
+
+    /// <summary>Ответ с ценой — без PriceError.</summary>
+    [Fact]
+    public async Task Price_with_a_price_has_no_price_error()
+    {
+        fake.Answers.Enqueue((200, PriceJson, null));
+        Assert.Null((await Client().GetPriceAsync(Url)).PriceError);
     }
 
     /// <summary>Описание: размеры, предложения, таблицы; запрос — POST /v1/details.</summary>
@@ -143,20 +166,36 @@ public class PriceApiClientTests
         Assert.True(d.Cached);
     }
 
-    /// <summary>Страница без описания — исключение no_details с полями цены.</summary>
+    /// <summary>Страница без описания — обычный ответ с Details = null.</summary>
     [Fact]
-    public async Task Details_no_details_is_a_page_exception()
+    public async Task Details_no_details_is_an_answer_without_details()
     {
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","currency":"RUB","title":"Phone","seller":null,"details":null,
              "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
             """, null));
 
-        var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetDetailsAsync(Url));
+        var d = await Client().GetDetailsAsync(Url);
 
-        Assert.Equal("no_details", e.Code);
-        Assert.Equal("Phone", e.Partial!.Title);
-        Assert.Null(e.Partial.Details);
+        Assert.Equal("Phone", d.Title);
+        Assert.Null(d.Details);
+    }
+
+    /// <summary>Ни цены, ни описания — обычный ответ /v1/product с PriceError из error.</summary>
+    [Fact]
+    public async Task Product_without_price_and_details_is_an_answer()
+    {
+        fake.Answers.Enqueue((422, """
+            {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"stock":"on_order","title":"Fan","seller":null,"details":null,
+             "city":null,"error":{"code":"no_price","message":"Price on request"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var p = await Client().GetProductAsync(Url);
+
+        Assert.Null(p.Price);
+        Assert.Null(p.Details);
+        Assert.Equal(StockStates.OnOrder, p.Stock);
+        Assert.Equal("no_price", p.PriceError!.Code);
     }
 
     /// <summary>Цена и описание: без цены price null и price_error.</summary>

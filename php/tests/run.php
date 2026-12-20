@@ -103,14 +103,21 @@ $tests = [
         check($e instanceof PendingTimeoutException && $e->getErrorCode() === 'timeout', 'timeout');
         check(count($f->requests) === 3, 'three requests');
     },
-    'нет цены — PageException с тем, что нашлось на странице' => function () {
+    'нет цены — обычный ответ: price null, причина в price_error' => function () {
         $f = new Fake();
         $f->add(422, ['url' => URL, 'price' => null, 'stock' => 'in_stock', 'title' => 'Price on request',
             'seller' => null, 'error' => ['code' => 'no_price', 'message' => 'No price', 'page_title' => 'Price on request']]);
-        $e = thrown(fn () => $f->client()->price(URL));
-        check($e instanceof PageException && $e->getErrorCode() === 'no_price', 'PageException');
-        check($e->getPartial()['title'] === 'Price on request' && $e->getPartial()['stock'] === Stock::IN_STOCK, 'partial');
+        $p = $f->client()->price(URL);
+        check($p['price'] === null && $p['price_error']['code'] === 'no_price' && $p['price_error']['page_title'] === 'Price on request', 'price_error');
+        check($p['title'] === 'Price on request' && $p['stock'] === Stock::IN_STOCK && !array_key_exists('error', $p), 'fields');
         check(count($f->requests) === 1, 'one request');
+    },
+    'страница не загрузилась — PageException с заголовком страницы' => function () {
+        $f = new Fake();
+        $f->add(422, ['url' => URL, 'error' => ['code' => 'invalid_page', 'message' => 'Bot protection', 'page_title' => 'Just a moment...'], 'cached' => false]);
+        $e = thrown(fn () => $f->client()->price(URL));
+        check($e instanceof PageException && $e->getStatus() === 422 && $e->getErrorCode() === 'invalid_page', 'PageException');
+        check($e->getPageTitle() === 'Just a moment...', 'page_title');
     },
     'описание: размеры, предложения, таблицы; POST /v1/details' => function () {
         $f = new Fake();
@@ -132,13 +139,19 @@ $tests = [
         $o = $d['details']['offers'][0];
         check($o['seller'] === 'Other' && $o['current'] === false && $o['price'] == 2100, 'offer');
     },
-    'нет описания — PageException no_details с полями цены' => function () {
+    'нет описания — обычный ответ с details = null' => function () {
         $f = new Fake();
         $f->add(422, ['url' => URL, 'currency' => 'RUB', 'title' => 'Phone', 'seller' => null, 'details' => null,
             'error' => ['code' => 'no_details', 'message' => 'No description'], 'cached' => false]);
-        $e = thrown(fn () => $f->client()->details(URL));
-        check($e instanceof PageException && $e->getErrorCode() === 'no_details', 'PageException');
-        check($e->getPartial()['title'] === 'Phone' && $e->getPartial()['details'] === null, 'partial');
+        $d = $f->client()->details(URL);
+        check($d['title'] === 'Phone' && $d['details'] === null && !array_key_exists('error', $d), 'details null');
+    },
+    'ни цены, ни описания — обычный ответ product() с price_error' => function () {
+        $f = new Fake();
+        $f->add(422, ['url' => URL, 'price' => null, 'currency' => null, 'stock' => 'on_order', 'title' => 'Fan', 'seller' => null,
+            'details' => null, 'error' => ['code' => 'no_price', 'message' => 'Price on request'], 'cached' => false]);
+        $p = $f->client()->product(URL);
+        check($p['price'] === null && $p['details'] === null && $p['stock'] === Stock::ON_ORDER && $p['price_error']['code'] === 'no_price', 'answer');
     },
     'цена и описание: без цены price null и price_error' => function () {
         $f = new Fake();

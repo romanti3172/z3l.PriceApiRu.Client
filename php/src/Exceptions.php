@@ -48,34 +48,23 @@ class PriceApiException extends \RuntimeException
 }
 
 /**
- * 422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (price()), описания (details(), код
- * no_details) или ни того, ни другого (product()). В getPartial() — то, что на странице нашлось.
+ * 422 запроса по ссылке на товар: страница не загрузилась (not_loaded, no_answer, too_large), это защита от ботов
+ * (invalid_page) или сайт говорит, что такой страницы нет (not_found). Страница, которая загрузилась без цены или
+ * описания, — не исключение, а обычный ответ с price = null и price_error.
  */
 final class PageException extends PriceApiException
 {
     /**
      * Создаёт исключение.
      *
-     * @param array<string,mixed>|null $partial поля загрузившейся страницы
      * @param array<string,mixed>|null $body ответ с ошибкой
      */
-    public function __construct(string $errorCode, string $message, private readonly ?array $partial, private readonly ?string $pageTitle, ?array $body)
+    public function __construct(string $errorCode, string $message, private readonly ?string $pageTitle, ?array $body)
     {
         parent::__construct(422, $errorCode, $message, $body);
     }
 
-    /**
-     * Поля загрузившейся страницы в виде ответа product(): без цены (price = null) — название, наличие (stock),
-     * продавец, а для details() и product() ещё и описание (details); при no_details — поля цены.
-     *
-     * @return array<string,mixed>|null null, если страница не загрузилась
-     */
-    public function getPartial(): ?array
-    {
-        return $this->partial;
-    }
-
-    /** Заголовок страницы. */
+    /** Заголовок загруженной страницы (<title>), если он есть: видно, что пришло вместо товара. */
     public function getPageTitle(): ?string
     {
         return $this->pageTitle;

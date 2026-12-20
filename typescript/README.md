@@ -12,7 +12,7 @@ npm install z3l-priceapiru-client
 ## Цена по ссылке
 
 Клиент сам дожидается загрузки страницы. Пока API отвечает `202 pending`, клиент ждёт `retry_after`
-секунд и повторяет запрос. Наружу приходит либо цена, либо исключение.
+секунд и повторяет запрос. Наружу приходит либо ответ, либо исключение.
 
 ```ts
 import { PriceApiClient, PageError, PendingTimeoutError, PriceApiError, Stock } from "z3l-priceapiru-client";
@@ -21,15 +21,24 @@ const api = new PriceApiClient("pa_ваш_ключ", { timeoutMs: 180_000 }); //
 
 try {
   const p = await api.price("https://www.wildberries.ru/catalog/1859943327/detail.aspx");
-  console.log(p.title, p.price, p.currency, "было", p.old_price, p.stock, "продавец", p.seller);
+  if (p.price === null && p.price_error) {
+    // страница загрузилась, но цены нет («цена по запросу»): название, наличие, продавец — в ответе
+    console.log("нет цены:", p.price_error.code, p.title, p.stock);
+  } else {
+    console.log(p.title, p.price, p.currency, "было", p.old_price, p.stock, "продавец", p.seller);
+  }
   if (p.stock === Stock.InStock) console.log("можно купить");
 } catch (e) {
-  if (e instanceof PageError) console.log("нет цены:", e.code, e.partial?.title); // no_price, not_loaded...
+  // страница не загрузилась (not_loaded), защита от ботов (invalid_page), страницы нет (not_found)
+  if (e instanceof PageError) console.log("страница не загрузилась:", e.code, e.pageTitle);
   else if (e instanceof PendingTimeoutError) console.log("страница не успела загрузиться");
   else if (e instanceof PriceApiError) console.log(e.status, e.code, e.message); // invalid_key, quota_exceeded...
   else throw e;
 }
 ```
+
+Страница без цены — обычный ответ с `price: null` и причиной в `price_error` (`no_price`,
+`price_not_in_text`...); лимит такой ответ не тратит. `price: null` без `price_error` — товара нет в наличии.
 
 `stock` — одно из `in_stock`, `on_order` (под заказ), `in_transit` (в пути), `offline_only` (только в магазинах
 сети), `out_of_stock`, `unknown`; константы — в `Stock`.
@@ -39,7 +48,8 @@ try {
 `api.details(url)` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
 с ценой и наличием, предложения других продавцов. `api.product(url)` — цена и описание одним ответом.
 Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
-Цена и описание тратят по 1 запросу; страница без описания — `PageError` с кодом `no_details`, бесплатно.
+Цена и описание тратят по 1 запросу. Страница без описания — обычный ответ с `details: null`, бесплатно;
+в `product` без цены `price: null` и `price_error` говорит почему.
 
 ```ts
 const d = await api.details(url);

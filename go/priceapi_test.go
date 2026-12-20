@@ -154,20 +154,44 @@ func TestPendingPastTheTimeoutIsATimeout(t *testing.T) {
 	}
 }
 
-// TestNoPriceIsAnErrorWithWhatWasFound проверяет: нет цены — ошибка с тем, что нашлось на странице.
-func TestNoPriceIsAnErrorWithWhatWasFound(t *testing.T) {
+// TestNoPriceIsAnAnswerWithPriceError проверяет: нет цены — обычный ответ, Price nil, причина в PriceError.
+func TestNoPriceIsAnAnswerWithPriceError(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "price": nil, "stock": "in_stock", "title": "Price on request",
 		"seller": nil,
 		"error":  map[string]any{"code": "no_price", "message": "No price", "page_title": "Price on request"}}, 0)
-	_, err := f.client(0).Price(context.Background(), testURL, nil)
-	e, ok := AsError(err)
-	if !ok || e.Status != 422 || e.Code != "no_price" || e.Partial == nil || *e.Partial.Title != "Price on request" ||
-		e.Partial.Stock != StockInStock || e.Partial.Price != nil {
-		t.Fatalf("err %#v", err)
+	p, err := f.client(0).Price(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Price != nil || p.PriceError == nil || p.PriceError.Code != "no_price" || *p.PriceError.PageTitle != "Price on request" ||
+		*p.Title != "Price on request" || p.Stock != StockInStock {
+		t.Fatalf("answer %#v", p)
 	}
 	if len(f.requests) != 1 {
 		t.Fatalf("requests %d", len(f.requests))
+	}
+}
+
+// TestPageNotLoadedIsAnError проверяет: страница не загрузилась — *Error 422 с заголовком страницы.
+func TestPageNotLoadedIsAnError(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"url": testURL, "cached": false,
+		"error": map[string]any{"code": "invalid_page", "message": "Bot protection", "page_title": "Just a moment..."}}, 0)
+	_, err := f.client(0).Price(context.Background(), testURL, nil)
+	e, ok := AsError(err)
+	if !ok || e.Status != 422 || e.Code != "invalid_page" || e.PageTitle == nil || *e.PageTitle != "Just a moment..." {
+		t.Fatalf("err %#v", err)
+	}
+}
+
+// TestPriceWithAPriceHasNoPriceError проверяет: ответ с ценой — без PriceError.
+func TestPriceWithAPriceHasNoPriceError(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone", "cached": false}, 0)
+	p, err := f.client(0).Price(context.Background(), testURL, nil)
+	if err != nil || p.PriceError != nil {
+		t.Fatalf("%v %#v", err, p)
 	}
 }
 
@@ -203,15 +227,31 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 	}
 }
 
-// TestNoDetailsIsAnErrorWithThePriceFields проверяет: нет описания — ошибка no_details с полями цены.
-func TestNoDetailsIsAnErrorWithThePriceFields(t *testing.T) {
+// TestNoDetailsIsAnAnswerWithoutDetails проверяет: нет описания — обычный ответ с Details = nil.
+func TestNoDetailsIsAnAnswerWithoutDetails(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "currency": "RUB", "title": "Phone", "seller": nil, "details": nil,
 		"error": map[string]any{"code": "no_details", "message": "No description"}, "cached": false}, 0)
-	_, err := f.client(0).Details(context.Background(), testURL, nil)
-	e, ok := AsError(err)
-	if !ok || e.Status != 422 || e.Code != "no_details" || e.Partial == nil || *e.Partial.Title != "Phone" || e.Partial.Details != nil {
-		t.Fatalf("err %#v", err)
+	d, err := f.client(0).Details(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *d.Title != "Phone" || d.Details != nil {
+		t.Fatalf("answer %#v", d)
+	}
+}
+
+// TestProductWithoutPriceAndDetailsIsAnAnswer проверяет: ни цены, ни описания — ответ Product с PriceError.
+func TestProductWithoutPriceAndDetailsIsAnAnswer(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"url": testURL, "price": nil, "currency": nil, "stock": "on_order", "title": "Fan", "seller": nil,
+		"details": nil, "error": map[string]any{"code": "no_price", "message": "Price on request"}, "cached": false}, 0)
+	p, err := f.client(0).Product(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Price != nil || p.Details != nil || p.Stock != StockOnOrder || p.PriceError == nil || p.PriceError.Code != "no_price" {
+		t.Fatalf("answer %#v", p)
 	}
 }
 
@@ -256,7 +296,7 @@ func TestErrorsAreReturnedAtOnce(t *testing.T) {
 		f.add(c.status, map[string]any{"error": map[string]any{"code": c.code, "message": "m"}}, 0)
 		_, err := f.client(0).Price(context.Background(), testURL, nil)
 		e, ok := AsError(err)
-		if !ok || e.Status != c.status || e.Code != c.code || e.Partial != nil {
+		if !ok || e.Status != c.status || e.Code != c.code || e.PageTitle != nil {
 			t.Fatalf("%s: %v", c.code, err)
 		}
 		if len(f.requests) != 1 || len(f.pauses) != 0 {
@@ -364,13 +404,13 @@ func TestSearchWaitsForPending(t *testing.T) {
 	}
 }
 
-// TestCategoryFailureHasNoPartial проверяет: ошибка категории — без полей страницы.
-func TestCategoryFailureHasNoPartial(t *testing.T) {
+// TestCategoryFailureIsAPlainError проверяет: ошибка категории — обычная *Error.
+func TestCategoryFailureIsAPlainError(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"site": "dns-shop.ru", "url": "https://www.dns-shop.ru/catalog/x/", "error": map[string]any{"code": "no_products", "message": "m"}}, 0)
 	_, err := f.client(0).Category(context.Background(), "https://www.dns-shop.ru/catalog/x/", nil)
 	e, ok := AsError(err)
-	if !ok || e.Code != "no_products" || e.Partial != nil {
+	if !ok || e.Code != "no_products" || e.PageTitle != nil {
 		t.Fatalf("err %v", err)
 	}
 }

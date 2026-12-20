@@ -29,26 +29,20 @@ public class PriceApiException : Exception
 }
 
 /// <summary>
-/// 422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (/v1/price), описания (/v1/details,
-/// код no_details) или ни того, ни другого (/v1/product). Если страница загрузилась, в <see cref="Partial"/>
-/// то, что на ней нашлось: название, наличие, продавец, описание.
+/// 422 запроса по ссылке на товар: страница не загрузилась (not_loaded, no_answer, too_large), это защита от ботов
+/// (invalid_page) или сайт говорит, что такой страницы нет (not_found). Страница, которая загрузилась без цены или
+/// описания, — не исключение, а обычный ответ (см. <see cref="PriceResult.PriceError"/>).
 /// </summary>
 public sealed class PriceApiPageException : PriceApiException
 {
     /// <summary>Создаёт исключение.</summary>
-    public PriceApiPageException(string code, string message, ProductResult? partial, string? pageTitle, string? responseBody)
+    public PriceApiPageException(string code, string message, string? pageTitle, string? responseBody)
         : base(422, code, message, responseBody)
     {
-        Partial = partial;
         PageTitle = pageTitle;
     }
 
-    /// <summary>
-    /// Поля загрузившейся страницы: без цены (Price = null) — название, наличие, продавец, а для /v1/details и
-    /// /v1/product ещё и описание; при no_details — поля цены. null, если страница не загрузилась.
-    /// </summary>
-    public ProductResult? Partial { get; }
-    /// <summary>Заголовок страницы, если он есть.</summary>
+    /// <summary>Заголовок загруженной страницы (&lt;title&gt;), если он есть: видно, что пришло вместо товара.</summary>
     public string? PageTitle { get; }
 }
 
