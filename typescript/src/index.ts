@@ -1,5 +1,5 @@
 /**
- * Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу.
+ * Клиент PriceAPI (priceapi.ru): цена, наличие и описание товара по ссылке на его страницу.
  *
  * Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
  * ждёт `retry_after` секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
@@ -7,13 +7,58 @@
  * повторяются с паузой; остальные ошибки сразу бросаются как PriceApiError.
  */
 
-/** Наличие: можно купить, под заказ, в пути, нет в наличии, неизвестно. */
-export type Stock = "in_stock" | "on_order" | "in_transit" | "out_of_stock" | "unknown";
+/**
+ * Наличие: in_stock — можно купить; on_order — под заказ или предзаказ; in_transit — в пути в магазин;
+ * offline_only — только в магазинах сети, не онлайн; out_of_stock — нет; unknown — страница не сообщает.
+ */
+export type Stock = "in_stock" | "on_order" | "in_transit" | "offline_only" | "out_of_stock" | "unknown";
+
+/** Значения поля stock. */
+export const Stock = {
+  InStock: "in_stock",
+  OnOrder: "on_order",
+  InTransit: "in_transit",
+  OfflineOnly: "offline_only",
+  OutOfStock: "out_of_stock",
+  Unknown: "unknown",
+} as const satisfies Record<string, Stock>;
 
 /** Одна характеристика товара. */
 export interface Spec { name: string; value: string }
 /** Таблица размеров или моделей со страницы товара. */
 export interface Table { title: string | null; columns: string[]; rows: string[][] }
+
+/** Размер или цвет товара; цены — в валюте ответа. */
+export interface Variant {
+  /** Ссылка на вариант (его точная цена — через price()); null, если размер выбирается на той же странице. */
+  url: string | null;
+  color: string | null;
+  /** Размер, как его называет магазин: 48, 42-44. */
+  size: string | null;
+  /** Другое обозначение размера: M для 48. */
+  size_alt: string | null;
+  /** true — вариант, который открывает запрошенная ссылка. */
+  current: boolean;
+  price: number | null;
+  old_price: number | null;
+  stock: Stock;
+  /** Сколько штук у магазина, если он говорит. */
+  quantity: number | null;
+  image: string | null;
+}
+
+/** Предложение продавца на карточке товара; цены — в валюте ответа. */
+export interface Offer {
+  url: string | null;
+  seller: string | null;
+  /** true — предложение, которое открывает запрошенная ссылка. */
+  current: boolean;
+  price: number | null;
+  old_price: number | null;
+  stock: Stock;
+  /** Сколько штук у продавца, если он говорит. */
+  quantity: number | null;
+}
 
 /** Что страница сообщает о товаре; любое поле может быть null. */
 export interface Details {
@@ -34,6 +79,10 @@ export interface Details {
   categories?: string[] | null;
   /** Таблицы размеров и моделей. */
   tables?: Table[] | null;
+  /** Размеры и цвета с ценой и наличием; что заполнено, зависит от магазина. */
+  variants?: Variant[] | null;
+  /** Предложения других продавцов того же товара. */
+  offers?: Offer[] | null;
 }
 
 /** Ответ /v1/price: цена товара по ссылке. */
@@ -46,14 +95,12 @@ export interface Price {
   old_price: number | null;
   /** Код валюты ISO 4217: RUB, KZT, USD... */
   currency: string | null;
-  /** true — можно купить; false — нет или только предзаказ; null — страница не сообщает. */
-  in_stock: boolean | null;
-  /** Наличие подробнее. */
+  /** Наличие, см. Stock. */
   stock: Stock;
   /** Название товара. */
   title: string | null;
-  /** Фото, описание, бренд, артикулы, характеристики. */
-  details: Details | null;
+  /** Продавец на маркетплейсе; null на сайте самого магазина или если страница не сообщает. */
+  seller: string | null;
   /** Откуда цена: jsonld, microdata, meta, site или vision. */
   source: string;
   /** Город, для которого цена; null, если неизвестен. */
@@ -64,8 +111,47 @@ export interface Price {
   cached: boolean;
 }
 
-/** Описание ошибки из ответа API: код (no_price, not_loaded...), текст, заголовок страницы. */
+/** Описание ошибки из ответа API: код (no_price, no_details, not_loaded...), текст, заголовок страницы. */
 export interface ErrorInfo { code: string; message?: string; page_title?: string | null }
+
+/** Ответ /v1/details: описание товара по ссылке (та же загрузка страницы, что и для цены). */
+export interface DetailsResult {
+  url: string;
+  title: string | null;
+  /** Продавец на маркетплейсе. */
+  seller: string | null;
+  /** Валюта цен размеров и предложений; null, если на странице нет цены. */
+  currency: string | null;
+  /** Фото, описание, характеристики, размеры, предложения продавцов. */
+  details: Details | null;
+  city: string | null;
+  checked_at: string;
+  cached: boolean;
+}
+
+/**
+ * Ответ /v1/product: цена и описание одним ответом. Если нашлось только одно из двух, другое null,
+ * а price_error говорит, почему нет цены.
+ */
+export interface Product {
+  url: string;
+  /** Текущая цена; null, если её нет (см. price_error) или товара нет в наличии. */
+  price: number | null;
+  old_price: number | null;
+  currency: string | null;
+  stock: Stock;
+  title: string | null;
+  seller: string | null;
+  /** Откуда цена; null, если цены нет. */
+  source: string | null;
+  /** null, если описания нет. */
+  details: Details | null;
+  /** Почему нет цены: no_price, price_not_in_text...; null, если цена есть. */
+  price_error: ErrorInfo | null;
+  city: string | null;
+  checked_at: string;
+  cached: boolean;
+}
 
 /** Одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле `error`. */
 export interface PricesItem extends Partial<Omit<Price, "url">> {
@@ -82,7 +168,6 @@ export interface SearchItem {
   price: number | null;
   old_price: number | null;
   currency: string | null;
-  in_stock: boolean | null;
   stock: Stock;
   rating: number | null;
   reviews: number | null;
@@ -155,7 +240,7 @@ export interface ClientOptions {
   now?: () => number;
 }
 
-/** Параметры price() и prices(). */
+/** Параметры price(), details(), product() и prices(). */
 export interface PriceOptions {
   /** Сколько секунд сохранённый ответ считается свежим (300..604800). */
   maxAge?: number;
@@ -196,14 +281,17 @@ export class PriceApiError extends Error {
   }
 }
 
-/** 422: страница не загрузилась или на ней нет цены. В `partial` — то, что на ней нашлось. */
+/**
+ * 422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (price), описания
+ * (details, код no_details) или ни того, ни другого (product). В `partial` — то, что на ней нашлось.
+ */
 export class PageError extends PriceApiError {
-  /** Название, наличие, характеристики страницы без цены; null, если она не загрузилась. */
-  readonly partial: Partial<Price> | null;
+  /** Название, наличие, продавец, для details и product ещё и описание; null, если страница не загрузилась. */
+  readonly partial: Partial<Product> | null;
   /** Заголовок страницы. */
   readonly pageTitle: string | null;
 
-  constructor(code: string, message: string, partial: Partial<Price> | null, pageTitle: string | null, body: unknown) {
+  constructor(code: string, message: string, partial: Partial<Product> | null, pageTitle: string | null, body: unknown) {
     super(422, code, message, body);
     this.name = "PageError";
     this.partial = partial;
@@ -258,18 +346,46 @@ export class PriceApiClient {
   }
 
   /**
-   * Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
+   * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
    * @param url ссылка на страницу товара
    * @param options город, max_age, таймаут, отмена
-   * @throws PageError 422: страница не загрузилась или на ней нет цены (в `partial` — название, наличие, характеристики)
+   * @throws PageError 422: страница не загрузилась или на ней нет цены (в `partial` — название, наличие, продавец)
    * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
    * @throws PriceApiError любая другая ошибка
    */
   async price(url: string, options: PriceOptions = {}): Promise<Price> {
+    return (await this.productPage("/v1/price", url, options)) as Price;
+  }
+
+  /**
+   * Описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории, характеристики,
+   * таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов. Та же загрузка
+   * страницы, что и для цены: после price() той же ссылки ответ приходит сразу. Тратит 1 запрос.
+   * @throws PageError 422: страница не загрузилась или на ней нет описания (no_details, не тратит лимит)
+   * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
+   * @throws PriceApiError любая другая ошибка
+   */
+  async details(url: string, options: PriceOptions = {}): Promise<DetailsResult> {
+    return (await this.productPage("/v1/details", url, options)) as DetailsResult;
+  }
+
+  /**
+   * Цена и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену и 1 за описание,
+   * каждый — только если он есть. Если цены нет, а описание есть, price = null и price_error говорит почему.
+   * @throws PageError 422: страница не загрузилась или на ней нет ни цены, ни описания
+   * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
+   * @throws PriceApiError любая другая ошибка
+   */
+  async product(url: string, options: PriceOptions = {}): Promise<Product> {
+    return (await this.productPage("/v1/product", url, options)) as Product;
+  }
+
+  /** Один запрос по ссылке на товар: /v1/price, /v1/details или /v1/product. */
+  private async productPage(path: string, url: string, options: PriceOptions): Promise<unknown> {
     if (!url) throw new Error("Нужна ссылка");
-    return (await this.send("POST", "/v1/price",
+    return this.send("POST", path,
       (wait) => ({ url, max_age: options.maxAge, wait, city: options.city }),
-      this.deadline(options.timeoutMs), options.signal)) as Price;
+      this.deadline(options.timeoutMs), options.signal);
   }
 
   /**
@@ -448,11 +564,14 @@ function short(text: string): string {
   return text.length > 300 ? text.slice(0, 300) + "..." : text;
 }
 
-/** Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице. */
+/** Пути запросов по ссылке на товар: их 422 несёт то, что нашлось на странице. */
+const PRODUCT_PATHS = new Set(["/v1/price", "/v1/details", "/v1/product"]);
+
+/** Исключение по ответу с ошибкой; для 422 товара — с тем, что нашлось на странице. */
 function toError(status: number, error: ErrorInfo, body: Record<string, unknown>, text: string, path: string): PriceApiError {
   const code = error.code || `http_${status}`;
   const message = `PriceAPI ${status} ${code}: ${error.message ?? short(text)}`;
-  if (status === 422 && path === "/v1/price")
-    return new PageError(code, message, body.url ? (body as Partial<Price>) : null, error.page_title ?? null, body);
+  if (status === 422 && PRODUCT_PATHS.has(path))
+    return new PageError(code, message, body.url ? (body as Partial<Product>) : null, error.page_title ?? null, body);
   return new PriceApiError(status, code, message, body);
 }

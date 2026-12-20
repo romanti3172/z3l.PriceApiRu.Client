@@ -69,21 +69,52 @@ public sealed class PriceApiClient : IDisposable
         if (ownsHttp) http.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
     }
 
-    /// <summary>Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).</summary>
+    /// <summary>Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.</summary>
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>
     /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет цены.</exception>
     /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
     /// <exception cref="PriceApiException">Любая другая ошибка: invalid_key, no_subscription, quota_exceeded, invalid_url...</exception>
-    public async Task<PriceResult> GetPriceAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default)
+    public Task<PriceResult> GetPriceAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
+        GetProductPageAsync<PriceResult>("/v1/price", url, options, cancellationToken);
+
+    /// <summary>
+    /// Описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории, характеристики,
+    /// таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов. Та же загрузка страницы,
+    /// что и для цены: после <see cref="GetPriceAsync"/> той же ссылки ответ приходит сразу. Тратит 1 запрос.
+    /// </summary>
+    /// <param name="url">Ссылка на страницу товара.</param>
+    /// <param name="options">Город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет описания (no_details, не тратит лимит).</exception>
+    /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
+    /// <exception cref="PriceApiException">Любая другая ошибка.</exception>
+    public Task<DetailsResult> GetDetailsAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
+        GetProductPageAsync<DetailsResult>("/v1/details", url, options, cancellationToken);
+
+    /// <summary>
+    /// Цена и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену и 1 за описание,
+    /// каждый — только если он есть. Если цены нет, а описание есть, Price = null и PriceError говорит почему.
+    /// </summary>
+    /// <param name="url">Ссылка на страницу товара.</param>
+    /// <param name="options">Город, max_age, таймаут.</param>
+    /// <param name="cancellationToken">Отмена.</param>
+    /// <exception cref="PriceApiPageException">422: страница не загрузилась или на ней нет ни цены, ни описания.</exception>
+    /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
+    /// <exception cref="PriceApiException">Любая другая ошибка.</exception>
+    public Task<ProductResult> GetProductAsync(string url, PriceOptions? options = null, CancellationToken cancellationToken = default) =>
+        GetProductPageAsync<ProductResult>("/v1/product", url, options, cancellationToken);
+
+    /// <summary>Один запрос по ссылке на товар: /v1/price, /v1/details или /v1/product.</summary>
+    async Task<T> GetProductPageAsync<T>(string path, string url, PriceOptions? options, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("Нужна ссылка", nameof(url));
         var deadline = Deadline(options?.Timeout);
-        var body = await SendAsync(HttpMethod.Post, "/v1/price",
+        var body = await SendAsync(HttpMethod.Post, path,
             wait => new { url, max_age = options?.MaxAge, wait, city = options?.City },
             deadline, cancellationToken).ConfigureAwait(false);
-        return Parse<PriceResult>(body);
+        return Parse<T>(body);
     }
 
     /// <summary>
@@ -239,11 +270,11 @@ public sealed class PriceApiClient : IDisposable
                 failures++;
                 var pause = retryAfter ?? (status == 429 ? TimeSpan.FromSeconds(10) : Backoff(failures));
                 if (!await PauseAsync(pause, deadline, ct).ConfigureAwait(false))
-                    throw Error(status, error, text, path == "/v1/price");
+                    throw Error(status, error, text, ProductPaths.Contains(path));
                 continue;
             }
 
-            throw Error(status, error, text, path == "/v1/price");
+            throw Error(status, error, text, ProductPaths.Contains(path));
         }
     }
 
@@ -260,15 +291,18 @@ public sealed class PriceApiClient : IDisposable
         return true;
     }
 
-    /// <summary>Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице.</summary>
+    /// <summary>Пути запросов по ссылке на товар: их 422 несёт то, что нашлось на странице.</summary>
+    static readonly HashSet<string> ProductPaths = new() { "/v1/price", "/v1/details", "/v1/product" };
+
+    /// <summary>Исключение по ответу с ошибкой; для 422 товара — с тем, что нашлось на странице.</summary>
     static PriceApiException Error(int status, ApiErrorInfo? error, string text, bool pricePage)
     {
         var code = error?.Code is { Length: > 0 } c ? c : "http_" + status;
         var message = $"PriceAPI {status} {code}: {error?.Message ?? Short(text)}";
         if (status == 422 && pricePage)
         {
-            PriceResult? partial = null;
-            try { partial = JsonSerializer.Deserialize<PriceResult>(text, Json); } catch (JsonException) { }
+            ProductResult? partial = null;
+            try { partial = JsonSerializer.Deserialize<ProductResult>(text, Json); } catch (JsonException) { }
             return new PriceApiPageException(code, message, partial, error?.PageTitle, text);
         }
         return new PriceApiException(status, code, message, text);

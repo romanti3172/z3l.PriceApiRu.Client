@@ -19,8 +19,8 @@ import (
 const testURL = "https://shop.example.ru/product/1"
 
 var priceJSON = map[string]any{
-	"url": testURL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "in_stock": true, "stock": "in_stock",
-	"title": "Phone", "details": map[string]any{"brand": "Acme", "specs": []any{map[string]any{"name": "Storage", "value": "256 GB"}}},
+	"url": testURL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "stock": "in_stock",
+	"title": "Phone", "seller": "Acme Store",
 	"source": "jsonld", "city": nil, "checked_at": "2026-10-31T20:15:04Z", "cached": false,
 }
 
@@ -121,11 +121,9 @@ func TestPriceWaitsForPendingAndRepeatsTheSameRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *p.Price != 12990 || *p.OldPrice != 15990 || *p.Currency != "RUB" || !*p.InStock || p.Stock != "in_stock" {
+	if *p.Price != 12990 || *p.OldPrice != 15990 || *p.Currency != "RUB" || p.Stock != StockInStock ||
+		*p.Seller != "Acme Store" || p.CheckedAt.Hour() != 20 {
 		t.Fatalf("fields: %+v", p)
-	}
-	if *p.Details.Brand != "Acme" || p.Details.Specs[0].Value != "256 GB" || p.CheckedAt.Hour() != 20 {
-		t.Fatalf("details: %+v", p.Details)
 	}
 	if !reflect.DeepEqual(f.pauses, secs(7, 3)) {
 		t.Fatalf("pauses %v", f.pauses)
@@ -159,17 +157,92 @@ func TestPendingPastTheTimeoutIsATimeout(t *testing.T) {
 // TestNoPriceIsAnErrorWithWhatWasFound проверяет: нет цены — ошибка с тем, что нашлось на странице.
 func TestNoPriceIsAnErrorWithWhatWasFound(t *testing.T) {
 	f := newFake(t)
-	f.add(422, map[string]any{"url": testURL, "price": nil, "in_stock": true, "stock": "in_stock", "title": "Price on request",
-		"details": map[string]any{"brand": "Acme"},
-		"error":   map[string]any{"code": "no_price", "message": "No price", "page_title": "Price on request"}}, 0)
+	f.add(422, map[string]any{"url": testURL, "price": nil, "stock": "in_stock", "title": "Price on request",
+		"seller": nil,
+		"error":  map[string]any{"code": "no_price", "message": "No price", "page_title": "Price on request"}}, 0)
 	_, err := f.client(0).Price(context.Background(), testURL, nil)
 	e, ok := AsError(err)
 	if !ok || e.Status != 422 || e.Code != "no_price" || e.Partial == nil || *e.Partial.Title != "Price on request" ||
-		*e.Partial.Details.Brand != "Acme" || e.Partial.Price != nil {
+		e.Partial.Stock != StockInStock || e.Partial.Price != nil {
 		t.Fatalf("err %#v", err)
 	}
 	if len(f.requests) != 1 {
 		t.Fatalf("requests %d", len(f.requests))
+	}
+}
+
+// TestDetailsReadsVariantsAndOffers проверяет: описание — размеры, предложения, таблицы; POST /v1/details.
+func TestDetailsReadsVariantsAndOffers(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "title": "Dress", "seller": "Shop", "currency": "RUB",
+		"details": map[string]any{"image": "https://i/1.jpg", "brand": "Acme", "sku": "A1", "categories": []any{"Women", "Dresses"},
+			"specs":  []any{map[string]any{"name": "Material", "value": "Cotton"}},
+			"tables": []any{map[string]any{"title": "Sizes", "columns": []any{"RU", "INT"}, "rows": []any{[]any{"48", "M"}}}},
+			"variants": []any{map[string]any{"url": nil, "color": "Red", "size": "48", "size_alt": "M", "current": true,
+				"price": 1990, "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": nil}},
+			"offers": []any{map[string]any{"url": testURL + "?seller=2", "seller": "Other", "current": false, "price": 2100,
+				"old_price": nil, "stock": "in_stock", "quantity": nil}}},
+		"city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": true}, 0)
+	d, err := f.client(0).Details(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.requests) != 1 || f.requests[0].path != "/v1/details" {
+		t.Fatalf("requests %+v", f.requests)
+	}
+	if *d.Title != "Dress" || *d.Seller != "Shop" || *d.Details.Brand != "Acme" || d.Details.Tables[0].Rows[0][1] != "M" || !d.Cached {
+		t.Fatalf("fields %+v", d)
+	}
+	v := d.Details.Variants[0]
+	if !v.Current || *v.SizeAlt != "M" || *v.Price != 1990 || v.Stock != StockOfflineOnly || *v.Quantity != 3 || v.URL != nil {
+		t.Fatalf("variant %+v", v)
+	}
+	o := d.Details.Offers[0]
+	if *o.Seller != "Other" || o.Current || *o.Price != 2100 || o.Quantity != nil {
+		t.Fatalf("offer %+v", o)
+	}
+}
+
+// TestNoDetailsIsAnErrorWithThePriceFields проверяет: нет описания — ошибка no_details с полями цены.
+func TestNoDetailsIsAnErrorWithThePriceFields(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"url": testURL, "currency": "RUB", "title": "Phone", "seller": nil, "details": nil,
+		"error": map[string]any{"code": "no_details", "message": "No description"}, "cached": false}, 0)
+	_, err := f.client(0).Details(context.Background(), testURL, nil)
+	e, ok := AsError(err)
+	if !ok || e.Status != 422 || e.Code != "no_details" || e.Partial == nil || *e.Partial.Title != "Phone" || e.Partial.Details != nil {
+		t.Fatalf("err %#v", err)
+	}
+}
+
+// TestProductWithoutAPriceHasPriceError проверяет: цена и описание без цены — Price nil и PriceError.
+func TestProductWithoutAPriceHasPriceError(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "price": nil, "old_price": nil, "currency": nil, "stock": "unknown", "title": "Machine",
+		"seller": nil, "details": map[string]any{"brand": "Acme", "specs": []any{map[string]any{"name": "Power", "value": "5 kW"}}},
+		"source": nil, "price_error": map[string]any{"code": "no_price", "message": "Price on request"},
+		"checked_at": "2026-12-20T10:00:00Z", "cached": false}, 0)
+	p, err := f.client(0).Product(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.requests[0].path != "/v1/product" || p.Price != nil || p.Stock != StockUnknown || p.PriceError == nil ||
+		p.PriceError.Code != "no_price" || p.Details.Specs[0].Value != "5 kW" {
+		t.Fatalf("product %+v", p)
+	}
+}
+
+// TestProductReadsPriceAndDetails проверяет: цена и описание одним ответом.
+func TestProductReadsPriceAndDetails(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "price": 12990, "old_price": nil, "currency": "RUB", "stock": "in_transit", "title": "Phone",
+		"seller": "Shop", "details": map[string]any{"brand": "Acme"}, "source": "site", "price_error": nil, "cached": false}, 0)
+	p, err := f.client(0).Product(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *p.Price != 12990 || p.Stock != StockInTransit || *p.Seller != "Shop" || *p.Details.Brand != "Acme" || p.PriceError != nil {
+		t.Fatalf("product %+v", p)
 	}
 }
 

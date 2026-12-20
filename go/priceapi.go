@@ -51,6 +51,45 @@ type Details struct {
 	Specs       []Spec   `json:"specs"`
 	Categories  []string `json:"categories"` // из «хлебных крошек», от самой широкой
 	Tables      []Table  `json:"tables"`
+	// Variants — размеры и цвета с ценой и наличием; что заполнено, зависит от магазина.
+	Variants []Variant `json:"variants"`
+	// Offers — предложения других продавцов того же товара, если карточка их перечисляет.
+	Offers []Offer `json:"offers"`
+}
+
+// Значения поля Stock.
+const (
+	StockInStock     = "in_stock"     // можно купить
+	StockOnOrder     = "on_order"     // под заказ или предзаказ
+	StockInTransit   = "in_transit"   // в пути в магазин
+	StockOfflineOnly = "offline_only" // только в магазинах сети, не онлайн
+	StockOutOfStock  = "out_of_stock" // нет в наличии
+	StockUnknown     = "unknown"      // страница не сообщает
+)
+
+// Variant — размер или цвет товара; цены — в валюте ответа.
+type Variant struct {
+	URL      *string  `json:"url"` // ссылка на вариант (точная цена — через Price); nil, если размер выбирается на той же странице
+	Color    *string  `json:"color"`
+	Size     *string  `json:"size"`     // размер, как его называет магазин: 48, 42-44
+	SizeAlt  *string  `json:"size_alt"` // другое обозначение размера: M для 48
+	Current  bool     `json:"current"`  // вариант, который открывает запрошенная ссылка
+	Price    *float64 `json:"price"`
+	OldPrice *float64 `json:"old_price"`
+	Stock    string   `json:"stock"`    // см. константы Stock*
+	Quantity *int     `json:"quantity"` // сколько штук у магазина, если он говорит
+	Image    *string  `json:"image"`
+}
+
+// Offer — предложение продавца на карточке товара; цены — в валюте ответа.
+type Offer struct {
+	URL      *string  `json:"url"`
+	Seller   *string  `json:"seller"`
+	Current  bool     `json:"current"` // предложение, которое открывает запрошенная ссылка
+	Price    *float64 `json:"price"`
+	OldPrice *float64 `json:"old_price"`
+	Stock    string   `json:"stock"`    // см. константы Stock*
+	Quantity *int     `json:"quantity"` // сколько штук у продавца, если он говорит
 }
 
 // Price — ответ /v1/price: цена товара по ссылке.
@@ -59,14 +98,43 @@ type Price struct {
 	Price     *float64   `json:"price"`     // nil, если товара нет и цена не показана
 	OldPrice  *float64   `json:"old_price"` // зачёркнутая цена до скидки, nil, если её нет
 	Currency  *string    `json:"currency"`  // код валюты ISO 4217
-	InStock   *bool      `json:"in_stock"`  // можно ли купить; nil — страница не сообщает
-	Stock     string     `json:"stock"`     // in_stock, on_order, in_transit, out_of_stock, unknown
+	Stock     string     `json:"stock"`     // in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (константы Stock*)
 	Title     *string    `json:"title"`
-	Details   *Details   `json:"details"`
+	Seller    *string    `json:"seller"` // продавец на маркетплейсе; nil на сайте самого магазина или если страница не сообщает
 	Source    string     `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision
 	City      *string    `json:"city"`
 	CheckedAt *time.Time `json:"checked_at"`
 	Cached    bool       `json:"cached"`
+}
+
+// DetailsResult — ответ /v1/details: описание товара из той же загрузки страницы, что и цена.
+type DetailsResult struct {
+	URL       string     `json:"url"`
+	Title     *string    `json:"title"`
+	Seller    *string    `json:"seller"`
+	Currency  *string    `json:"currency"` // валюта цен размеров и предложений; nil, если на странице нет цены
+	Details   *Details   `json:"details"`
+	City      *string    `json:"city"`
+	CheckedAt *time.Time `json:"checked_at"`
+	Cached    bool       `json:"cached"`
+}
+
+// Product — ответ /v1/product: цена и описание одним ответом. Если нашлось только одно из двух, другое nil,
+// а PriceError говорит, почему нет цены.
+type Product struct {
+	URL        string     `json:"url"`
+	Price      *float64   `json:"price"`
+	OldPrice   *float64   `json:"old_price"`
+	Currency   *string    `json:"currency"`
+	Stock      string     `json:"stock"` // константы Stock*
+	Title      *string    `json:"title"`
+	Seller     *string    `json:"seller"`
+	Source     *string    `json:"source"` // nil, если цены нет
+	Details    *Details   `json:"details"`
+	PriceError *ErrorInfo `json:"price_error"` // почему нет цены (no_price...); nil, если цена есть
+	City       *string    `json:"city"`
+	CheckedAt  *time.Time `json:"checked_at"`
+	Cached     bool       `json:"cached"`
 }
 
 // ErrorInfo — описание ошибки из ответа API.
@@ -83,10 +151,9 @@ type PricesItem struct {
 	Price     *float64   `json:"price"`
 	OldPrice  *float64   `json:"old_price"`
 	Currency  *string    `json:"currency"`
-	InStock   *bool      `json:"in_stock"`
 	Stock     string     `json:"stock"`
 	Title     *string    `json:"title"`
-	Details   *Details   `json:"details"`
+	Seller    *string    `json:"seller"`
 	Source    string     `json:"source"`
 	City      *string    `json:"city"`
 	Error     *ErrorInfo `json:"error"`
@@ -102,7 +169,6 @@ type SearchItem struct {
 	Price    *float64 `json:"price"`
 	OldPrice *float64 `json:"old_price"`
 	Currency *string  `json:"currency"`
-	InStock  *bool    `json:"in_stock"`
 	Stock    string   `json:"stock"`
 	Rating   *float64 `json:"rating"`
 	Reviews  *int     `json:"reviews"`
@@ -162,11 +228,12 @@ type Account struct {
 // Error — ошибка API (ответ 4xx/5xx) или не удалось получить ответ.
 type Error struct {
 	Status  int    // HTTP-код ответа; 0, если ответа не было
-	Code    string // код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...
+	Code    string // код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, no_details, timeout...
 	Message string
 	Body    []byte // ответ с ошибкой как есть
-	// Partial — при 422 от /v1/price на странице без цены: название, наличие, характеристики.
-	Partial *Price
+	// Partial — при 422 от Price, Details и Product на загрузившейся странице: без цены — название, наличие,
+	// продавец (у Details и Product ещё и описание); при no_details — поля цены.
+	Partial *Product
 	// PartialResults — при таймауте Prices: готовые ссылки (ok или error).
 	PartialResults []PricesItem
 	err            error
@@ -254,14 +321,34 @@ type ListOptions struct {
 	Timeout time.Duration
 }
 
-// Price возвращает цену, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
-// Страница, которая не загрузилась или где нет цены, — *Error со Status 422 (в Partial — что нашлось).
+// Price возвращает цену, наличие, название и продавца товара по ссылке на его страницу (POST /v1/price).
+// Тратит 1 запрос. Страница, которая не загрузилась или где нет цены, — *Error со Status 422 (в Partial — что нашлось).
 func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Price, error) {
+	return productPage[Price](ctx, c, "/v1/price", url, opt)
+}
+
+// Details возвращает описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории,
+// характеристики, таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов.
+// Та же загрузка страницы, что и для цены: после Price той же ссылки ответ приходит сразу. Тратит 1 запрос.
+// Страница без описания — *Error со Status 422 и Code "no_details" (не тратит лимит).
+func (c *Client) Details(ctx context.Context, url string, opt *PriceOptions) (*DetailsResult, error) {
+	return productPage[DetailsResult](ctx, c, "/v1/details", url, opt)
+}
+
+// Product возвращает цену и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену
+// и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть, Price = nil и PriceError
+// говорит почему; нет ни того, ни другого — *Error со Status 422.
+func (c *Client) Product(ctx context.Context, url string, opt *PriceOptions) (*Product, error) {
+	return productPage[Product](ctx, c, "/v1/product", url, opt)
+}
+
+// productPage — один запрос по ссылке на товар: /v1/price, /v1/details или /v1/product.
+func productPage[T any](ctx context.Context, c *Client, path, url string, opt *PriceOptions) (*T, error) {
 	if opt == nil {
 		opt = &PriceOptions{}
 	}
-	var p Price
-	err := c.send(ctx, http.MethodPost, "/v1/price", func(wait int) any {
+	var p T
+	err := c.send(ctx, http.MethodPost, path, func(wait int) any {
 		return map[string]any{"url": url, "wait": wait, "max_age": omit(opt.MaxAge), "city": omitS(opt.City)}
 	}, c.deadline(opt.Timeout), &p)
 	if err != nil {
@@ -568,7 +655,7 @@ func (c *Client) send(ctx context.Context, method, path string, makeBody func(wa
 	}
 }
 
-// makeError — ошибка по ответу; для 422 цены — с тем, что нашлось на странице.
+// makeError — ошибка по ответу; для 422 товара — с тем, что нашлось на странице.
 func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 	code := info.Code
 	if code == "" {
@@ -579,8 +666,8 @@ func makeError(status int, info ErrorInfo, text []byte, path string) *Error {
 		msg = short(text)
 	}
 	e := &Error{Status: status, Code: code, Message: fmt.Sprintf("PriceAPI %d %s: %s", status, code, msg), Body: text}
-	if status == http.StatusUnprocessableEntity && path == "/v1/price" {
-		var p Price
+	if status == http.StatusUnprocessableEntity && (path == "/v1/price" || path == "/v1/details" || path == "/v1/product") {
+		var p Product
 		if json.Unmarshal(text, &p) == nil && p.URL != "" {
 			e.Partial = &p
 		}

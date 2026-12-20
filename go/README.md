@@ -1,6 +1,6 @@
 # Клиент PriceAPI для Go
 
-Цена, наличие, фото и характеристики товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
+Цена, наличие, описание, размеры и предложения продавцов товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
 Go 1.22+, только стандартная библиотека.
 
 ## Установка
@@ -33,7 +33,7 @@ func main() {
 		switch {
 		case e.IsTimeout():
 			fmt.Println("страница не успела загрузиться — повторите позже")
-		case e.Status == 422: // no_price, not_loaded...: что нашлось на странице — в e.Partial
+		case e.Status == 422: // no_price, not_loaded...: название, наличие, продавец — в e.Partial
 			fmt.Println("нет цены:", e.Code)
 		default: // 401 invalid_key, 402 no_subscription, 429 quota_exceeded...
 			fmt.Println(e)
@@ -45,10 +45,45 @@ func main() {
 	if p.Price != nil {
 		fmt.Println(*p.Title, *p.Price, *p.Currency, p.Stock)
 	}
+	if p.Seller != nil {
+		fmt.Println("продавец:", *p.Seller)
+	}
+	if p.Stock == priceapi.StockInStock {
+		fmt.Println("можно купить")
+	}
 }
 ```
 
-Поля, которые API может вернуть как `null`, — указатели.
+Поля, которые API может вернуть как `null`, — указатели. `Stock` — одно из `in_stock`, `on_order` (под заказ),
+`in_transit` (в пути), `offline_only` (только в магазинах сети), `out_of_stock`, `unknown`; константы `Stock*`.
+
+## Описание товара
+
+`Details` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
+с ценой и наличием, предложения других продавцов. `Product` — цена и описание одним ответом.
+Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
+Цена и описание тратят по 1 запросу; страница без описания — `*priceapi.Error` с кодом `no_details`, бесплатно.
+
+```go
+d, err := api.Details(ctx, url, nil)
+if err == nil && d.Details != nil {
+	for _, v := range d.Details.Variants { // поля-указатели могут быть nil; цены — в валюте d.Currency
+		if v.Size != nil && v.Price != nil {
+			fmt.Println(*v.Size, *v.Price, v.Stock)
+		}
+	}
+	for _, o := range d.Details.Offers {
+		if o.Seller != nil && o.Price != nil {
+			fmt.Println(*o.Seller, *o.Price)
+		}
+	}
+}
+
+both, err := api.Product(ctx, url, nil)
+if err == nil && both.Price == nil {
+	fmt.Println("цены нет:", both.PriceError.Code)
+}
+```
 
 ## Много ссылок
 

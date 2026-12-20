@@ -22,28 +22,32 @@ public class PriceApiException : Exception
 
     /// <summary>HTTP-код ответа; 0, если ответа не было (сетевой сбой, таймаут).</summary>
     public int StatusCode { get; }
-    /// <summary>Код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, timeout...</summary>
+    /// <summary>Код ошибки API: invalid_key, no_subscription, quota_exceeded, invalid_url, no_price, no_details, timeout...</summary>
     public string Code { get; }
     /// <summary>JSON ответа с ошибкой, если ответ был.</summary>
     public string? ResponseBody { get; }
 }
 
 /// <summary>
-/// 422: страница не загрузилась или на ней нет цены. Если страница загрузилась, в <see cref="Partial"/>
-/// то, что на ней нашлось: название, наличие, характеристики.
+/// 422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (/v1/price), описания (/v1/details,
+/// код no_details) или ни того, ни другого (/v1/product). Если страница загрузилась, в <see cref="Partial"/>
+/// то, что на ней нашлось: название, наличие, продавец, описание.
 /// </summary>
 public sealed class PriceApiPageException : PriceApiException
 {
     /// <summary>Создаёт исключение.</summary>
-    public PriceApiPageException(string code, string message, PriceResult? partial, string? pageTitle, string? responseBody)
+    public PriceApiPageException(string code, string message, ProductResult? partial, string? pageTitle, string? responseBody)
         : base(422, code, message, responseBody)
     {
         Partial = partial;
         PageTitle = pageTitle;
     }
 
-    /// <summary>Поля страницы без цены (Price = null); null, если страница не загрузилась.</summary>
-    public PriceResult? Partial { get; }
+    /// <summary>
+    /// Поля загрузившейся страницы: без цены (Price = null) — название, наличие, продавец, а для /v1/details и
+    /// /v1/product ещё и описание; при no_details — поля цены. null, если страница не загрузилась.
+    /// </summary>
+    public ProductResult? Partial { get; }
     /// <summary>Заголовок страницы, если он есть.</summary>
     public string? PageTitle { get; }
 }

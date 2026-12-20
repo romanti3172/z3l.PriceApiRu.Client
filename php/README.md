@@ -1,6 +1,6 @@
 # z3l/priceapiru-client — клиент PriceAPI для PHP
 
-Цена, наличие, фото и характеристики товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
+Цена, наличие, описание, размеры и предложения продавцов товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
 PHP 8.1+, нужны расширения curl и json.
 
 ## Установка
@@ -20,21 +20,50 @@ use Z3l\PriceApiRu\Client;
 use Z3l\PriceApiRu\PageException;
 use Z3l\PriceApiRu\PendingTimeoutException;
 use Z3l\PriceApiRu\PriceApiException;
+use Z3l\PriceApiRu\Stock;
 
 $api = new Client('pa_ваш_ключ', ['timeout' => 180]); // сколько всего ждать, с учётом догрузки страницы
 
 try {
     $p = $api->price('https://www.wildberries.ru/catalog/1859943327/detail.aspx');
-    echo "{$p['title']}: {$p['price']} {$p['currency']}, {$p['stock']}\n";
-    echo 'Бренд: ', $p['details']['brand'] ?? '-', "\n";
+    echo "{$p['title']}: {$p['price']} {$p['currency']}, {$p['stock']}, продавец ", $p['seller'] ?? '-', "\n";
+    if ($p['stock'] === Stock::IN_STOCK) {
+        echo "Можно купить\n";
+    }
 } catch (PageException $e) {
-    // страница не загрузилась (not_loaded...) или на ней нет цены (no_price): что нашлось — в getPartial()
+    // страница не загрузилась (not_loaded...) или на ней нет цены (no_price): название, наличие, продавец — в getPartial()
     echo 'Нет цены: ', $e->getErrorCode(), ' ', $e->getPartial()['title'] ?? '', "\n";
 } catch (PendingTimeoutException $e) {
     echo "Страница не успела загрузиться — повторите позже\n";
 } catch (PriceApiException $e) {
     // getStatus() и getErrorCode(): 401 invalid_key, 402 no_subscription, 429 quota_exceeded...
     echo $e->getMessage(), "\n";
+}
+```
+
+`stock` — одно из `in_stock`, `on_order` (под заказ), `in_transit` (в пути), `offline_only` (только в магазинах
+сети), `out_of_stock`, `unknown`; константы — в классе `Stock`.
+
+## Описание товара
+
+`details()` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
+с ценой и наличием, предложения других продавцов. `product()` — цена и описание одним ответом.
+Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
+Цена и описание тратят по 1 запросу; страница без описания — `PageException` с кодом `no_details`, бесплатно.
+
+```php
+$d = $api->details($url);
+echo 'Бренд: ', $d['details']['brand'] ?? '-', ', артикул: ', $d['details']['sku'] ?? '-', "\n";
+foreach ($d['details']['variants'] ?? [] as $v) {
+    echo "{$v['color']} {$v['size']} ({$v['size_alt']}): {$v['price']} {$d['currency']}, {$v['stock']}\n";
+}
+foreach ($d['details']['offers'] ?? [] as $o) {
+    echo "{$o['seller']}: {$o['price']} {$d['currency']}\n";
+}
+
+$both = $api->product($url);
+if ($both['price'] === null) {
+    echo 'Цены нет: ', $both['price_error']['code'], "\n";
 }
 ```
 

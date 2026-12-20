@@ -15,14 +15,12 @@ public sealed class PriceResult
     [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
     /// <summary>Код валюты ISO 4217 (RUB, KZT, USD...); null, если магазин её не указал.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>true — можно купить; false — нет в наличии или только предзаказ; null — страница не сообщает.</summary>
-    [JsonPropertyName("in_stock")] public bool? InStock { get; set; }
-    /// <summary>Наличие подробнее: in_stock, on_order (под заказ), in_transit (в пути), out_of_stock, unknown.</summary>
-    [JsonPropertyName("stock")] public string? Stock { get; set; }
+    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
+    [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
     /// <summary>Название товара.</summary>
     [JsonPropertyName("title")] public string? Title { get; set; }
-    /// <summary>Фото, описание, бренд, артикулы, характеристики.</summary>
-    [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
+    /// <summary>Продавец на маркетплейсе; null на собственном сайте магазина или если страница не сообщает.</summary>
+    [JsonPropertyName("seller")] public string? Seller { get; set; }
     /// <summary>Откуда взята цена: jsonld, microdata, meta, site (данные самого сайта) или vision (со снимка страницы).</summary>
     [JsonPropertyName("source")] public string? Source { get; set; }
     /// <summary>Город, для которого цена; null, если неизвестен.</summary>
@@ -31,6 +29,78 @@ public sealed class PriceResult
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
     [JsonPropertyName("cached")] public bool Cached { get; set; }
+}
+
+/// <summary>Описание товара по ссылке: ответ /v1/details (та же загрузка страницы, что и для цены).</summary>
+public sealed class DetailsResult
+{
+    /// <summary>Нормализованная ссылка.</summary>
+    [JsonPropertyName("url")] public string Url { get; set; } = "";
+    /// <summary>Название товара.</summary>
+    [JsonPropertyName("title")] public string? Title { get; set; }
+    /// <summary>Продавец на маркетплейсе; null на собственном сайте магазина или если страница не сообщает.</summary>
+    [JsonPropertyName("seller")] public string? Seller { get; set; }
+    /// <summary>Валюта цен размеров и предложений (ISO 4217); null, если на странице нет цены.</summary>
+    [JsonPropertyName("currency")] public string? Currency { get; set; }
+    /// <summary>Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов.</summary>
+    [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
+    /// <summary>Город, для которого цены; null, если неизвестен.</summary>
+    [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>Когда страница была загружена, UTC.</summary>
+    [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
+    /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
+    [JsonPropertyName("cached")] public bool Cached { get; set; }
+}
+
+/// <summary>
+/// Цена и описание товара одним ответом: /v1/product. Если нашлось только одно из двух, другое null,
+/// а <see cref="PriceError"/> говорит, почему нет цены.
+/// </summary>
+public sealed class ProductResult
+{
+    /// <summary>Нормализованная ссылка.</summary>
+    [JsonPropertyName("url")] public string Url { get; set; } = "";
+    /// <summary>Текущая цена; null, если её нет (тогда см. <see cref="PriceError"/>) или товара нет в наличии.</summary>
+    [JsonPropertyName("price")] public decimal? Price { get; set; }
+    /// <summary>Зачёркнутая цена до скидки; null, если её нет.</summary>
+    [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
+    /// <summary>Код валюты ISO 4217; null, если магазин её не указал.</summary>
+    [JsonPropertyName("currency")] public string? Currency { get; set; }
+    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
+    [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
+    /// <summary>Название товара.</summary>
+    [JsonPropertyName("title")] public string? Title { get; set; }
+    /// <summary>Продавец на маркетплейсе; null на собственном сайте магазина или если страница не сообщает.</summary>
+    [JsonPropertyName("seller")] public string? Seller { get; set; }
+    /// <summary>Откуда взята цена; null, если цены нет.</summary>
+    [JsonPropertyName("source")] public string? Source { get; set; }
+    /// <summary>Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов; null, если описания нет.</summary>
+    [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
+    /// <summary>Почему нет цены (no_price, price_not_in_text...); null, если цена есть.</summary>
+    [JsonPropertyName("price_error")] public ApiErrorInfo? PriceError { get; set; }
+    /// <summary>Город, для которого цена; null, если неизвестен.</summary>
+    [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>Когда страница была загружена, UTC.</summary>
+    [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
+    /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
+    [JsonPropertyName("cached")] public bool Cached { get; set; }
+}
+
+/// <summary>Значения поля stock.</summary>
+public static class StockStates
+{
+    /// <summary>Можно купить.</summary>
+    public const string InStock = "in_stock";
+    /// <summary>Под заказ или предзаказ.</summary>
+    public const string OnOrder = "on_order";
+    /// <summary>В пути в магазин.</summary>
+    public const string InTransit = "in_transit";
+    /// <summary>Только в магазинах сети, не онлайн.</summary>
+    public const string OfflineOnly = "offline_only";
+    /// <summary>Нет в наличии.</summary>
+    public const string OutOfStock = "out_of_stock";
+    /// <summary>Страница не сообщает.</summary>
+    public const string Unknown = "unknown";
 }
 
 /// <summary>Что страница сообщает о товаре; любое поле может быть null.</summary>
@@ -54,6 +124,54 @@ public sealed class ProductDetails
     [JsonPropertyName("categories")] public List<string>? Categories { get; set; }
     /// <summary>Таблицы размеров и моделей товара, который выпускается в нескольких вариантах.</summary>
     [JsonPropertyName("tables")] public List<ProductTable>? Tables { get; set; }
+    /// <summary>Размеры и цвета товара с ценой и наличием; что заполнено, зависит от магазина.</summary>
+    [JsonPropertyName("variants")] public List<ProductVariant>? Variants { get; set; }
+    /// <summary>Предложения других продавцов того же товара, если карточка их перечисляет.</summary>
+    [JsonPropertyName("offers")] public List<ProductOffer>? Offers { get; set; }
+}
+
+/// <summary>Размер или цвет товара; цены — в валюте ответа.</summary>
+public sealed class ProductVariant
+{
+    /// <summary>Ссылка на вариант (его точная цена — через /v1/price); null, если размер выбирается на той же странице.</summary>
+    [JsonPropertyName("url")] public string? Url { get; set; }
+    /// <summary>Цвет.</summary>
+    [JsonPropertyName("color")] public string? Color { get; set; }
+    /// <summary>Размер, как его называет магазин: 48, 42-44.</summary>
+    [JsonPropertyName("size")] public string? Size { get; set; }
+    /// <summary>Другое обозначение размера: M для 48.</summary>
+    [JsonPropertyName("size_alt")] public string? SizeAlt { get; set; }
+    /// <summary>true — вариант, который открывает запрошенная ссылка.</summary>
+    [JsonPropertyName("current")] public bool Current { get; set; }
+    /// <summary>Цена.</summary>
+    [JsonPropertyName("price")] public decimal? Price { get; set; }
+    /// <summary>Зачёркнутая цена.</summary>
+    [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
+    /// <summary>Наличие, см. <see cref="StockStates"/>.</summary>
+    [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
+    /// <summary>Сколько штук у магазина, если он говорит.</summary>
+    [JsonPropertyName("quantity")] public int? Quantity { get; set; }
+    /// <summary>Фото варианта.</summary>
+    [JsonPropertyName("image")] public string? Image { get; set; }
+}
+
+/// <summary>Предложение продавца на карточке товара; цены — в валюте ответа.</summary>
+public sealed class ProductOffer
+{
+    /// <summary>Ссылка на предложение.</summary>
+    [JsonPropertyName("url")] public string? Url { get; set; }
+    /// <summary>Продавец.</summary>
+    [JsonPropertyName("seller")] public string? Seller { get; set; }
+    /// <summary>true — предложение, которое открывает запрошенная ссылка.</summary>
+    [JsonPropertyName("current")] public bool Current { get; set; }
+    /// <summary>Цена.</summary>
+    [JsonPropertyName("price")] public decimal? Price { get; set; }
+    /// <summary>Зачёркнутая цена.</summary>
+    [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
+    /// <summary>Наличие, см. <see cref="StockStates"/>.</summary>
+    [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
+    /// <summary>Сколько штук у продавца, если он говорит.</summary>
+    [JsonPropertyName("quantity")] public int? Quantity { get; set; }
 }
 
 /// <summary>Одна характеристика товара.</summary>
@@ -89,14 +207,12 @@ public sealed class PricesItem
     [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
     /// <summary>Код валюты ISO 4217.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>Можно ли купить; null — страница не сообщает.</summary>
-    [JsonPropertyName("in_stock")] public bool? InStock { get; set; }
-    /// <summary>in_stock, on_order, in_transit, out_of_stock или unknown.</summary>
+    /// <summary>Наличие, см. <see cref="StockStates"/>; у ссылки без ответа (ошибка загрузки) — null.</summary>
     [JsonPropertyName("stock")] public string? Stock { get; set; }
     /// <summary>Название товара.</summary>
     [JsonPropertyName("title")] public string? Title { get; set; }
-    /// <summary>Фото, описание, бренд, артикулы, характеристики.</summary>
-    [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
+    /// <summary>Продавец на маркетплейсе.</summary>
+    [JsonPropertyName("seller")] public string? Seller { get; set; }
     /// <summary>Откуда взята цена.</summary>
     [JsonPropertyName("source")] public string? Source { get; set; }
     /// <summary>Город, для которого цена.</summary>
@@ -138,9 +254,7 @@ public sealed class SearchItem
     [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
     /// <summary>Код валюты ISO 4217.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>Можно ли купить.</summary>
-    [JsonPropertyName("in_stock")] public bool? InStock { get; set; }
-    /// <summary>in_stock, on_order, in_transit, out_of_stock или unknown.</summary>
+    /// <summary>Наличие, см. <see cref="StockStates"/>.</summary>
     [JsonPropertyName("stock")] public string? Stock { get; set; }
     /// <summary>Рейтинг.</summary>
     [JsonPropertyName("rating")] public decimal? Rating { get; set; }
@@ -241,7 +355,7 @@ public sealed class AccountInfo
     [JsonPropertyName("per_minute")] public int PerMinute { get; set; }
 }
 
-/// <summary>Параметры /v1/price и /v1/prices.</summary>
+/// <summary>Параметры /v1/price, /v1/details, /v1/product и /v1/prices.</summary>
 public sealed class PriceOptions
 {
     /// <summary>Сколько секунд сохранённый ответ считается свежим (300..604800, на сервере по умолчанию 3600).</summary>

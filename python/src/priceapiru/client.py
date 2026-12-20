@@ -1,4 +1,4 @@
-"""Клиент PriceAPI (priceapi.ru): цена, наличие и характеристики товара по ссылке на его страницу.
+"""Клиент PriceAPI (priceapi.ru): цена, наличие и описание товара по ссылке на его страницу.
 
 Каждый метод сам дожидается загрузки страницы: если API ответил 202 (status "pending"), клиент
 спит ``retry_after`` секунд и повторяет тот же запрос, пока не придёт готовый ответ или не истечёт
@@ -20,10 +20,15 @@ __all__ = [
     "PriceApiError",
     "PageError",
     "PendingTimeout",
+    "Stock",
     "Price",
+    "DetailsResult",
+    "Product",
     "Details",
     "Spec",
     "Table",
+    "Variant",
+    "Offer",
     "PricesItem",
     "ErrorInfo",
     "SearchItem",
@@ -73,6 +78,46 @@ class Table:
     rows: Optional[List[List[str]]] = None
 
 
+class Stock:
+    """Значения поля ``stock``."""
+
+    IN_STOCK = "in_stock"  # можно купить
+    ON_ORDER = "on_order"  # под заказ или предзаказ
+    IN_TRANSIT = "in_transit"  # в пути в магазин
+    OFFLINE_ONLY = "offline_only"  # только в магазинах сети, не онлайн
+    OUT_OF_STOCK = "out_of_stock"  # нет в наличии
+    UNKNOWN = "unknown"  # страница не сообщает
+
+
+@dataclass
+class Variant:
+    """Размер или цвет товара; цены — в валюте ответа."""
+
+    url: Optional[str] = None  # ссылка на вариант (его точная цена — через price()); None, если размер выбирается на той же странице
+    color: Optional[str] = None
+    size: Optional[str] = None  # размер, как его называет магазин: 48, 42-44
+    size_alt: Optional[str] = None  # другое обозначение размера: M для 48
+    current: bool = False  # вариант, который открывает запрошенная ссылка
+    price: Optional[float] = None
+    old_price: Optional[float] = None
+    stock: str = Stock.UNKNOWN  # см. Stock
+    quantity: Optional[int] = None  # сколько штук у магазина, если он говорит
+    image: Optional[str] = None
+
+
+@dataclass
+class Offer:
+    """Предложение продавца на карточке товара; цены — в валюте ответа."""
+
+    url: Optional[str] = None
+    seller: Optional[str] = None
+    current: bool = False  # предложение, которое открывает запрошенная ссылка
+    price: Optional[float] = None
+    old_price: Optional[float] = None
+    stock: str = Stock.UNKNOWN  # см. Stock
+    quantity: Optional[int] = None  # сколько штук у продавца, если он говорит
+
+
 @dataclass
 class Details:
     """Что страница сообщает о товаре; любое поле может быть None."""
@@ -86,6 +131,8 @@ class Details:
     specs: Optional[List[Spec]] = None  # характеристики в порядке страницы
     categories: Optional[List[str]] = None  # категории из «хлебных крошек», от самой широкой
     tables: Optional[List[Table]] = None  # таблицы размеров и моделей
+    variants: Optional[List[Variant]] = None  # размеры и цвета с ценой и наличием
+    offers: Optional[List[Offer]] = None  # предложения других продавцов того же товара
 
     @classmethod
     def from_json(cls, data: Optional[dict]) -> Optional["Details"]:
@@ -96,6 +143,10 @@ class Details:
                 d.specs = [_build(Spec, s) for s in d.specs]
             if d.tables is not None:
                 d.tables = [_build(Table, t) for t in d.tables]
+            if d.variants is not None:
+                d.variants = [_build(Variant, v) for v in d.variants]
+            if d.offers is not None:
+                d.offers = [_build(Offer, o) for o in d.offers]
         return d
 
 
@@ -107,10 +158,9 @@ class Price:
     price: Optional[float] = None  # None, если товара нет и цена не показана
     old_price: Optional[float] = None  # зачёркнутая цена до скидки
     currency: Optional[str] = None  # код ISO 4217: RUB, KZT...
-    in_stock: Optional[bool] = None  # можно ли купить; None — страница не сообщает
-    stock: Optional[str] = None  # in_stock, on_order, in_transit, out_of_stock, unknown
+    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (см. Stock)
     title: Optional[str] = None
-    details: Optional[Details] = None
+    seller: Optional[str] = None  # продавец на маркетплейсе; None на сайте самого магазина или если страница не сообщает
     source: Optional[str] = None  # откуда цена: jsonld, microdata, meta, site, vision
     city: Optional[str] = None  # город, для которого цена
     checked_at: Optional[str] = None  # когда загружена страница, ISO 8601, UTC
@@ -120,18 +170,69 @@ class Price:
     @classmethod
     def from_json(cls, data: dict) -> "Price":
         """Создаёт Price из объекта JSON."""
-        p = _build(cls, data)
-        p.details = Details.from_json(data.get("details"))
-        return p
+        return _build(cls, data)
 
 
 @dataclass
 class ErrorInfo:
     """Описание ошибки из ответа API."""
 
-    code: str = ""  # no_price, not_loaded, invalid_url...
+    code: str = ""  # no_price, no_details, not_loaded, invalid_url...
     message: Optional[str] = None
     page_title: Optional[str] = None  # заголовок страницы без цены
+
+
+@dataclass
+class DetailsResult:
+    """Ответ /v1/details: описание товара по ссылке (та же загрузка страницы, что и для цены)."""
+
+    url: str = ""
+    title: Optional[str] = None
+    seller: Optional[str] = None  # продавец на маркетплейсе
+    currency: Optional[str] = None  # валюта цен размеров и предложений; None, если на странице нет цены
+    details: Optional[Details] = None  # фото, описание, характеристики, размеры, предложения продавцов
+    city: Optional[str] = None
+    checked_at: Optional[str] = None
+    cached: bool = False
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_json(cls, data: dict) -> "DetailsResult":
+        """Создаёт DetailsResult из объекта JSON."""
+        d = _build(cls, data)
+        d.details = Details.from_json(data.get("details"))
+        return d
+
+
+@dataclass
+class Product:
+    """Ответ /v1/product: цена и описание одним ответом.
+
+    Если нашлось только одно из двух, другое None, а ``price_error`` говорит, почему нет цены.
+    """
+
+    url: str = ""
+    price: Optional[float] = None  # None, если цены нет (см. price_error) или товара нет в наличии
+    old_price: Optional[float] = None
+    currency: Optional[str] = None
+    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (см. Stock)
+    title: Optional[str] = None
+    seller: Optional[str] = None  # продавец на маркетплейсе
+    source: Optional[str] = None  # откуда цена; None, если цены нет
+    details: Optional[Details] = None  # None, если описания нет
+    price_error: Optional[ErrorInfo] = None  # почему нет цены: no_price, price_not_in_text...
+    city: Optional[str] = None
+    checked_at: Optional[str] = None
+    cached: bool = False
+    raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    @classmethod
+    def from_json(cls, data: dict) -> "Product":
+        """Создаёт Product из объекта JSON."""
+        p = _build(cls, data)
+        p.details = Details.from_json(data.get("details"))
+        p.price_error = _build(ErrorInfo, data.get("price_error"))
+        return p
 
 
 @dataclass
@@ -143,10 +244,9 @@ class PricesItem:
     price: Optional[float] = None
     old_price: Optional[float] = None
     currency: Optional[str] = None
-    in_stock: Optional[bool] = None
-    stock: Optional[str] = None
+    stock: Optional[str] = None  # см. Stock; None у ссылки, которая не загрузилась
     title: Optional[str] = None
-    details: Optional[Details] = None
+    seller: Optional[str] = None
     source: Optional[str] = None
     city: Optional[str] = None
     error: Optional[ErrorInfo] = None
@@ -163,7 +263,6 @@ class PricesItem:
     def from_json(cls, data: dict) -> "PricesItem":
         """Создаёт PricesItem из объекта JSON."""
         p = _build(cls, data)
-        p.details = Details.from_json(data.get("details"))
         p.error = _build(ErrorInfo, data.get("error"))
         return p
 
@@ -178,8 +277,7 @@ class SearchItem:
     price: Optional[float] = None  # цена, которую показывает карточка в выдаче
     old_price: Optional[float] = None
     currency: Optional[str] = None
-    in_stock: Optional[bool] = None
-    stock: Optional[str] = None
+    stock: Optional[str] = None  # см. Stock
     rating: Optional[float] = None
     reviews: Optional[int] = None  # число отзывов
     seller: Optional[str] = None  # продавец
@@ -290,9 +388,14 @@ class PriceApiError(Exception):
 
 
 class PageError(PriceApiError):
-    """422: страница не загрузилась или на ней нет цены. В ``partial`` — то, что на ней нашлось."""
+    """422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (price), описания
+    (details, код no_details) или ни того, ни другого (product).
 
-    def __init__(self, code: str, message: str, partial: Optional[Price], page_title: Optional[str], body: Optional[dict]):
+    В ``partial`` (:class:`Product`) — то, что нашлось на загрузившейся странице: название, наличие,
+    продавец, для details и product ещё и описание; None, если страница не загрузилась.
+    """
+
+    def __init__(self, code: str, message: str, partial: Optional["Product"], page_title: Optional[str], body: Optional[dict]):
         super().__init__(422, code, message, body)
         self.partial = partial
         self.page_title = page_title
@@ -363,20 +466,48 @@ class PriceApiClient:
     # ---- методы API
 
     def price(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Price:
-        """Цена, наличие и характеристики товара по ссылке на его страницу (POST /v1/price).
+        """Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
 
         :param url: ссылка на страницу товара
         :param max_age: сколько секунд сохранённый ответ считается свежим (300..604800)
         :param city: ключ города, см. :meth:`sites`
         :param timeout: сколько всего ждать, секунд; по умолчанию — таймаут клиента
-        :raises PageError: 422, страница не загрузилась или на ней нет цены (в ``partial`` — название, наличие, характеристики)
+        :raises PageError: 422, страница не загрузилась или на ней нет цены (в ``partial`` — название, наличие, продавец)
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
         :raises PriceApiError: любая другая ошибка
         """
+        return Price.from_json(self._product_page("/v1/price", url, max_age, city, timeout))
+
+    def details(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> DetailsResult:
+        """Описание товара по ссылке (POST /v1/details). Тратит 1 запрос.
+
+        Фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета с ценой
+        и наличием, предложения других продавцов. Та же загрузка страницы, что и для цены: после :meth:`price`
+        той же ссылки ответ приходит сразу.
+
+        :raises PageError: 422, страница не загрузилась или на ней нет описания (no_details, не тратит лимит)
+        :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
+        :raises PriceApiError: любая другая ошибка
+        """
+        return DetailsResult.from_json(self._product_page("/v1/details", url, max_age, city, timeout))
+
+    def product(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Product:
+        """Цена и описание товара одним ответом (POST /v1/product).
+
+        Тратит 1 запрос за цену и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть,
+        ``price`` равно None, а ``price_error`` говорит почему.
+
+        :raises PageError: 422, страница не загрузилась или на ней нет ни цены, ни описания
+        :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
+        :raises PriceApiError: любая другая ошибка
+        """
+        return Product.from_json(self._product_page("/v1/product", url, max_age, city, timeout))
+
+    def _product_page(self, path: str, url: str, max_age: Optional[int], city: Optional[str], timeout: Optional[float]) -> dict:
+        """Один запрос по ссылке на товар: /v1/price, /v1/details или /v1/product."""
         if not url:
             raise ValueError("Нужна ссылка")
-        data = self._send("POST", "/v1/price", lambda wait: {"url": url, "max_age": max_age, "wait": wait, "city": city}, self._deadline(timeout))
-        return Price.from_json(data)
+        return self._send("POST", path, lambda wait: {"url": url, "max_age": max_age, "wait": wait, "city": city}, self._deadline(timeout))
 
     def prices(self, urls: Iterable[str], *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> List[PricesItem]:
         """Цены по многим ссылкам (POST /v1/prices, частями по 100).
@@ -545,12 +676,16 @@ def _short(raw: bytes) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
+# Пути запросов по ссылке на товар: их 422 несёт то, что нашлось на странице.
+_PRODUCT_PATHS = ("/v1/price", "/v1/details", "/v1/product")
+
+
 def _error(status: int, error: dict, data: Any, raw: bytes, path: str) -> PriceApiError:
-    """Исключение по ответу с ошибкой; для 422 цены — с тем, что нашлось на странице."""
+    """Исключение по ответу с ошибкой; для 422 товара — с тем, что нашлось на странице."""
     code = error.get("code") or f"http_{status}"
     message = f"PriceAPI {status} {code}: {error.get('message') or _short(raw)}"
     body = data if isinstance(data, dict) else None
-    if status == 422 and path == "/v1/price":
-        partial = Price.from_json(body) if body else None
+    if status == 422 and path in _PRODUCT_PATHS:
+        partial = Product.from_json(body) if body else None
         return PageError(code, message, partial, error.get("page_title"), body)
     return PriceApiError(status, code, message, body)

@@ -10,12 +10,12 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from priceapiru import PageError, PendingTimeout, PriceApiClient, PriceApiError  # noqa: E402
+from priceapiru import PageError, PendingTimeout, PriceApiClient, PriceApiError, Stock  # noqa: E402
 
 URL = "https://shop.example.ru/product/1"
 PRICE = {
-    "url": URL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "in_stock": True, "stock": "in_stock",
-    "title": "Phone", "details": {"brand": "Acme", "specs": [{"name": "Storage", "value": "256 GB"}]},
+    "url": URL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "stock": "in_stock",
+    "title": "Phone", "seller": "Acme Store",
     "source": "jsonld", "city": None, "checked_at": "2026-10-31T20:15:04Z", "cached": False,
 }
 
@@ -67,10 +67,10 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(price.price, 12990)
         self.assertEqual(price.old_price, 15990)
         self.assertEqual(price.currency, "RUB")
-        self.assertTrue(price.in_stock)
-        self.assertEqual(price.stock, "in_stock")
-        self.assertEqual(price.details.brand, "Acme")
-        self.assertEqual(price.details.specs[0].value, "256 GB")
+        self.assertEqual(price.stock, Stock.IN_STOCK)
+        self.assertEqual(price.seller, "Acme Store")
+        self.assertFalse(hasattr(price, "in_stock"))
+        self.assertFalse(hasattr(price, "details"))
         self.assertEqual(self.fake.pauses, [7, 3])
         self.assertEqual(len(self.fake.requests), 3)
         for method, url, headers, body in self.fake.requests:
@@ -90,16 +90,85 @@ class ClientTests(unittest.TestCase):
 
     def test_no_price_is_a_page_error_with_what_was_found(self):
         """Нет цены — исключение с тем, что нашлось на странице."""
-        self.fake.add(422, {"url": URL, "price": None, "in_stock": True, "stock": "in_stock", "title": "Price on request",
-                            "details": {"brand": "Acme"},
+        self.fake.add(422, {"url": URL, "price": None, "stock": "in_stock", "title": "Price on request",
+                            "seller": None,
                             "error": {"code": "no_price", "message": "No price", "page_title": "Price on request"}})
         with self.assertRaises(PageError) as e:
             self.fake.client().price(URL)
         self.assertEqual(e.exception.code, "no_price")
         self.assertEqual(e.exception.partial.title, "Price on request")
-        self.assertEqual(e.exception.partial.details.brand, "Acme")
+        self.assertEqual(e.exception.partial.stock, Stock.IN_STOCK)
         self.assertIsNone(e.exception.partial.price)
         self.assertEqual(len(self.fake.requests), 1)
+
+    def test_details_reads_variants_and_offers(self):
+        """Описание: размеры, предложения, таблицы; запрос — POST /v1/details."""
+        self.fake.add(200, {
+            "url": URL, "title": "Dress", "seller": "Shop", "currency": "RUB",
+            "details": {"image": "https://i/1.jpg", "images": ["https://i/1.jpg"], "description": "Text", "brand": "Acme",
+                        "mpn": None, "sku": "A1", "categories": ["Women", "Dresses"],
+                        "specs": [{"name": "Material", "value": "Cotton"}],
+                        "tables": [{"title": "Sizes", "columns": ["RU", "INT"], "rows": [["48", "M"]]}],
+                        "variants": [{"url": None, "color": "Red", "size": "48", "size_alt": "M", "current": True, "price": 1990,
+                                      "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": None}],
+                        "offers": [{"url": URL + "?seller=2", "seller": "Other", "current": False, "price": 2100,
+                                    "old_price": None, "stock": "in_stock", "quantity": None}]},
+            "city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": True})
+
+        d = self.fake.client().details(URL)
+
+        self.assertTrue(self.fake.requests[0][1].endswith("/v1/details"))
+        self.assertEqual(d.title, "Dress")
+        self.assertEqual(d.seller, "Shop")
+        self.assertEqual(d.details.brand, "Acme")
+        self.assertEqual(d.details.specs[0].value, "Cotton")
+        self.assertEqual(d.details.tables[0].rows[0][1], "M")
+        v = d.details.variants[0]
+        self.assertTrue(v.current)
+        self.assertEqual(v.size_alt, "M")
+        self.assertEqual(v.price, 1990)
+        self.assertEqual(v.stock, Stock.OFFLINE_ONLY)
+        self.assertEqual(v.quantity, 3)
+        o = d.details.offers[0]
+        self.assertEqual(o.seller, "Other")
+        self.assertFalse(o.current)
+        self.assertEqual(o.price, 2100)
+        self.assertTrue(d.cached)
+
+    def test_details_no_details_is_a_page_error(self):
+        """Страница без описания — PageError no_details с полями цены."""
+        self.fake.add(422, {"url": URL, "currency": "RUB", "title": "Phone", "seller": None, "details": None, "city": None,
+                            "error": {"code": "no_details", "message": "No description"}, "cached": False})
+        with self.assertRaises(PageError) as e:
+            self.fake.client().details(URL)
+        self.assertEqual(e.exception.code, "no_details")
+        self.assertEqual(e.exception.partial.title, "Phone")
+        self.assertIsNone(e.exception.partial.details)
+
+    def test_product_without_a_price_has_price_error_and_details(self):
+        """Цена и описание: без цены price None и price_error."""
+        self.fake.add(200, {"url": URL, "price": None, "old_price": None, "currency": None, "stock": "unknown", "title": "Machine",
+                            "seller": None, "details": {"brand": "Acme", "specs": [{"name": "Power", "value": "5 kW"}]}, "source": None,
+                            "price_error": {"code": "no_price", "message": "Price on request"}, "city": None,
+                            "checked_at": "2026-12-20T10:00:00Z", "cached": False})
+        p = self.fake.client().product(URL)
+        self.assertTrue(self.fake.requests[0][1].endswith("/v1/product"))
+        self.assertIsNone(p.price)
+        self.assertEqual(p.stock, Stock.UNKNOWN)
+        self.assertEqual(p.price_error.code, "no_price")
+        self.assertEqual(p.details.specs[0].value, "5 kW")
+
+    def test_product_reads_price_and_details(self):
+        """Цена и описание одним ответом."""
+        self.fake.add(200, {"url": URL, "price": 12990, "old_price": None, "currency": "RUB", "stock": "in_transit", "title": "Phone",
+                            "seller": "Shop", "details": {"brand": "Acme"}, "source": "site", "price_error": None, "city": None,
+                            "checked_at": "2026-12-20T10:00:00Z", "cached": False})
+        p = self.fake.client().product(URL)
+        self.assertEqual(p.price, 12990)
+        self.assertEqual(p.stock, Stock.IN_TRANSIT)
+        self.assertEqual(p.seller, "Shop")
+        self.assertEqual(p.details.brand, "Acme")
+        self.assertIsNone(p.price_error)
 
     def test_errors_are_raised_at_once(self):
         """Ошибки бросаются сразу, без повторов."""

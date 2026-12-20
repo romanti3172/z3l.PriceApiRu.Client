@@ -2,12 +2,12 @@
 // Запуск: npm test (node --test; Node 22.18+ запускает TypeScript как есть)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PageError, PendingTimeoutError, PriceApiClient, PriceApiError } from "../src/index.ts";
+import { PageError, PendingTimeoutError, PriceApiClient, PriceApiError, Stock } from "../src/index.ts";
 
 const URL_ = "https://shop.example.ru/product/1";
 const PRICE = {
-  url: URL_, price: 12990, old_price: 15990, currency: "RUB", in_stock: true, stock: "in_stock", title: "Phone",
-  details: { brand: "Acme", specs: [{ name: "Storage", value: "256 GB" }] }, source: "jsonld", city: null,
+  url: URL_, price: 12990, old_price: 15990, currency: "RUB", stock: "in_stock", title: "Phone",
+  seller: "Acme Store", source: "jsonld", city: null,
   checked_at: "2026-10-31T20:15:04Z", cached: false,
 };
 
@@ -45,8 +45,8 @@ test("цена: ждёт pending и повторяет тот же запрос"
 
   assert.equal(price.price, 12990);
   assert.equal(price.old_price, 15990);
-  assert.equal(price.stock, "in_stock");
-  assert.equal(price.details?.brand, "Acme");
+  assert.equal(price.stock, Stock.InStock);
+  assert.equal(price.seller, "Acme Store");
   assert.deepEqual(f.pauses, [7000, 3000]);
   assert.equal(f.requests.length, 3);
   for (const r of f.requests) {
@@ -66,11 +66,60 @@ test("pending дольше таймаута — ошибка timeout", async () 
 
 test("нет цены — PageError с тем, что нашлось на странице", async () => {
   const f = fake();
-  f.answers.push({ status: 422, body: { url: URL_, price: null, in_stock: true, stock: "in_stock", title: "Price on request",
-    details: { brand: "Acme" }, error: { code: "no_price", message: "No price", page_title: "Price on request" } } });
+  f.answers.push({ status: 422, body: { url: URL_, price: null, stock: "in_stock", title: "Price on request",
+    seller: null, error: { code: "no_price", message: "No price", page_title: "Price on request" } } });
   await assert.rejects(f.client().price(URL_), (e: unknown) =>
-    e instanceof PageError && e.code === "no_price" && e.partial?.title === "Price on request" && e.partial?.details?.brand === "Acme");
+    e instanceof PageError && e.code === "no_price" && e.partial?.title === "Price on request" && e.partial?.stock === Stock.InStock);
   assert.equal(f.requests.length, 1);
+});
+
+test("описание: размеры, предложения, таблицы; запрос — POST /v1/details", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: {
+    url: URL_, title: "Dress", seller: "Shop", currency: "RUB",
+    details: { image: "https://i/1.jpg", images: ["https://i/1.jpg"], description: "Text", brand: "Acme", mpn: null, sku: "A1",
+      categories: ["Women", "Dresses"], specs: [{ name: "Material", value: "Cotton" }],
+      tables: [{ title: "Sizes", columns: ["RU", "INT"], rows: [["48", "M"]] }],
+      variants: [{ url: null, color: "Red", size: "48", size_alt: "M", current: true, price: 1990, old_price: 2990, stock: "offline_only", quantity: 3, image: null }],
+      offers: [{ url: URL_ + "?seller=2", seller: "Other", current: false, price: 2100, old_price: null, stock: "in_stock", quantity: null }] },
+    city: "moscow", checked_at: "2026-12-20T10:00:00Z", cached: true } });
+
+  const d = await f.client().details(URL_);
+
+  assert.ok(f.requests[0].url.endsWith("/v1/details"));
+  assert.equal(d.title, "Dress");
+  assert.equal(d.seller, "Shop");
+  assert.equal(d.details?.brand, "Acme");
+  assert.equal(d.details?.tables?.[0].rows[0][1], "M");
+  const v = d.details!.variants![0];
+  assert.equal(v.current, true);
+  assert.equal(v.size_alt, "M");
+  assert.equal(v.stock, Stock.OfflineOnly);
+  assert.equal(v.quantity, 3);
+  const o = d.details!.offers![0];
+  assert.equal(o.seller, "Other");
+  assert.equal(o.price, 2100);
+});
+
+test("страница без описания — PageError no_details", async () => {
+  const f = fake();
+  f.answers.push({ status: 422, body: { url: URL_, currency: "RUB", title: "Phone", seller: null, details: null, city: null,
+    error: { code: "no_details", message: "No description" }, cached: false } });
+  await assert.rejects(f.client().details(URL_), (e: unknown) =>
+    e instanceof PageError && e.code === "no_details" && e.partial?.title === "Phone" && e.partial?.details === null);
+});
+
+test("цена и описание: без цены price null и price_error", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { url: URL_, price: null, old_price: null, currency: null, stock: "unknown", title: "Machine",
+    seller: null, details: { brand: "Acme", specs: [{ name: "Power", value: "5 kW" }] }, source: null,
+    price_error: { code: "no_price", message: "Price on request" }, city: null, checked_at: "2026-12-20T10:00:00Z", cached: false } });
+  const p = await f.client().product(URL_);
+  assert.ok(f.requests[0].url.endsWith("/v1/product"));
+  assert.equal(p.price, null);
+  assert.equal(p.stock, Stock.Unknown);
+  assert.equal(p.price_error?.code, "no_price");
+  assert.equal(p.details?.specs?.[0].value, "5 kW");
 });
 
 test("ошибки бросаются сразу, без повторов", async () => {

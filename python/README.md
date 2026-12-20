@@ -1,6 +1,6 @@
 # z3l-priceapiru-client — клиент PriceAPI для Python
 
-Цена, наличие, фото и характеристики товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
+Цена, наличие, описание, размеры и предложения продавцов товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
 Python 3.10+, без зависимостей.
 
 ## Установка
@@ -15,22 +15,47 @@ pip install z3l-priceapiru-client
 секунд и повторяет запрос. Наружу приходит либо цена, либо исключение.
 
 ```python
-from priceapiru import PriceApiClient, PageError, PendingTimeout, PriceApiError
+from priceapiru import PriceApiClient, PageError, PendingTimeout, PriceApiError, Stock
 
 api = PriceApiClient("pa_ваш_ключ", timeout=180)  # timeout: сколько всего ждать, с учётом догрузки страницы
 
 try:
     p = api.price("https://www.wildberries.ru/catalog/1859943327/detail.aspx")
-    print(p.title, p.price, p.currency, "было", p.old_price, p.stock)
-    print("бренд", p.details.brand if p.details else None)
+    print(p.title, p.price, p.currency, "было", p.old_price, p.stock, "продавец", p.seller)
+    if p.stock == Stock.IN_STOCK:
+        print("можно купить")
 except PageError as e:
-    # страница не загрузилась (not_loaded...) или на ней нет цены (no_price): что нашлось — в e.partial
+    # страница не загрузилась (not_loaded...) или на ней нет цены (no_price): название, наличие, продавец — в e.partial
     print("нет цены:", e.code, e.partial.title if e.partial else None)
 except PendingTimeout:
     print("страница не успела загрузиться — повторите позже")
 except PriceApiError as e:
     # e.status и e.code: 401 invalid_key, 402 no_subscription, 429 quota_exceeded, 400 invalid_url...
     print(e)
+```
+
+`stock` — одно из `in_stock`, `on_order` (под заказ), `in_transit` (в пути), `offline_only` (только в магазинах
+сети), `out_of_stock`, `unknown`; константы — в `Stock`.
+
+## Описание товара
+
+`api.details(url)` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
+с ценой и наличием, предложения других продавцов. `api.product(url)` — цена и описание одним ответом.
+Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
+Цена и описание тратят по 1 запросу; страница без описания — `PageError` с кодом `no_details`, бесплатно.
+
+```python
+d = api.details(url)
+if d.details:
+    print("бренд", d.details.brand, "артикул", d.details.sku)
+    for v in d.details.variants or []:
+        print(v.color, v.size, v.size_alt, v.price, d.currency, v.stock)
+    for o in d.details.offers or []:
+        print(o.seller, o.price, d.currency)
+
+both = api.product(url)
+if both.price is None:
+    print("цены нет:", both.price_error.code if both.price_error else None)
 ```
 
 ## Много ссылок

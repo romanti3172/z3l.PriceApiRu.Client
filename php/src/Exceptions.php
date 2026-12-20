@@ -47,13 +47,16 @@ class PriceApiException extends \RuntimeException
     }
 }
 
-/** 422: страница не загрузилась или на ней нет цены. В getPartial() — то, что на ней нашлось. */
+/**
+ * 422 запроса по ссылке на товар: страница не загрузилась, на ней нет цены (price()), описания (details(), код
+ * no_details) или ни того, ни другого (product()). В getPartial() — то, что на странице нашлось.
+ */
 final class PageException extends PriceApiException
 {
     /**
      * Создаёт исключение.
      *
-     * @param array<string,mixed>|null $partial поля страницы без цены
+     * @param array<string,mixed>|null $partial поля загрузившейся страницы
      * @param array<string,mixed>|null $body ответ с ошибкой
      */
     public function __construct(string $errorCode, string $message, private readonly ?array $partial, private readonly ?string $pageTitle, ?array $body)
@@ -62,7 +65,8 @@ final class PageException extends PriceApiException
     }
 
     /**
-     * Название, наличие, характеристики страницы без цены.
+     * Поля загрузившейся страницы в виде ответа product(): без цены (price = null) — название, наличие (stock),
+     * продавец, а для details() и product() ещё и описание (details); при no_details — поля цены.
      *
      * @return array<string,mixed>|null null, если страница не загрузилась
      */

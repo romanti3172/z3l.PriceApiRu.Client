@@ -7,17 +7,19 @@ declare(strict_types=1);
 
 require __DIR__ . '/../src/Exceptions.php';
 require __DIR__ . '/../src/Client.php';
+require __DIR__ . '/../src/Stock.php';
 
 use Z3l\PriceApiRu\Client;
 use Z3l\PriceApiRu\PageException;
+use Z3l\PriceApiRu\Stock;
 use Z3l\PriceApiRu\PendingTimeoutException;
 use Z3l\PriceApiRu\PriceApiException;
 use Z3l\PriceApiRu\TransportException;
 
 const URL = 'https://shop.example.ru/product/1';
 const PRICE = [
-    'url' => URL, 'price' => 12990.0, 'old_price' => 15990, 'currency' => 'RUB', 'in_stock' => true, 'stock' => 'in_stock',
-    'title' => 'Phone', 'details' => ['brand' => 'Acme', 'specs' => [['name' => 'Storage', 'value' => '256 GB']]],
+    'url' => URL, 'price' => 12990.0, 'old_price' => 15990, 'currency' => 'RUB', 'stock' => 'in_stock',
+    'title' => 'Phone', 'seller' => 'Acme Store',
     'source' => 'jsonld', 'city' => null, 'checked_at' => '2026-10-31T20:15:04Z', 'cached' => false,
 ];
 
@@ -83,7 +85,7 @@ $tests = [
         $price = $f->client()->price(URL, ['city' => 'spb']);
 
         check($price['price'] == 12990 && $price['old_price'] == 15990 && $price['stock'] === 'in_stock', 'fields');
-        check($price['details']['brand'] === 'Acme', 'details');
+        check($price['seller'] === 'Acme Store' && !array_key_exists('details', $price), 'seller');
         check($f->pauses == [7, 3], 'pauses');
         check(count($f->requests) === 3, 'three requests');
         foreach ($f->requests as [$method, $url, $headers, $body]) {
@@ -103,12 +105,58 @@ $tests = [
     },
     'нет цены — PageException с тем, что нашлось на странице' => function () {
         $f = new Fake();
-        $f->add(422, ['url' => URL, 'price' => null, 'in_stock' => true, 'stock' => 'in_stock', 'title' => 'Price on request',
-            'details' => ['brand' => 'Acme'], 'error' => ['code' => 'no_price', 'message' => 'No price', 'page_title' => 'Price on request']]);
+        $f->add(422, ['url' => URL, 'price' => null, 'stock' => 'in_stock', 'title' => 'Price on request',
+            'seller' => null, 'error' => ['code' => 'no_price', 'message' => 'No price', 'page_title' => 'Price on request']]);
         $e = thrown(fn () => $f->client()->price(URL));
         check($e instanceof PageException && $e->getErrorCode() === 'no_price', 'PageException');
-        check($e->getPartial()['title'] === 'Price on request' && $e->getPartial()['details']['brand'] === 'Acme', 'partial');
+        check($e->getPartial()['title'] === 'Price on request' && $e->getPartial()['stock'] === Stock::IN_STOCK, 'partial');
         check(count($f->requests) === 1, 'one request');
+    },
+    'описание: размеры, предложения, таблицы; POST /v1/details' => function () {
+        $f = new Fake();
+        $f->add(200, ['url' => URL, 'title' => 'Dress', 'seller' => 'Shop', 'currency' => 'RUB',
+            'details' => ['image' => 'https://i/1.jpg', 'brand' => 'Acme', 'sku' => 'A1', 'categories' => ['Women', 'Dresses'],
+                'specs' => [['name' => 'Material', 'value' => 'Cotton']],
+                'tables' => [['title' => 'Sizes', 'columns' => ['RU', 'INT'], 'rows' => [['48', 'M']]]],
+                'variants' => [['url' => null, 'color' => 'Red', 'size' => '48', 'size_alt' => 'M', 'current' => true,
+                    'price' => 1990, 'old_price' => 2990, 'stock' => 'offline_only', 'quantity' => 3, 'image' => null]],
+                'offers' => [['url' => URL . '?seller=2', 'seller' => 'Other', 'current' => false, 'price' => 2100,
+                    'old_price' => null, 'stock' => 'in_stock', 'quantity' => null]]],
+            'city' => 'moscow', 'checked_at' => '2026-12-20T10:00:00Z', 'cached' => true]);
+        $d = $f->client()->details(URL);
+        check(count($f->requests) === 1 && str_ends_with($f->requests[0][1], '/v1/details'), 'POST /v1/details');
+        check($d['title'] === 'Dress' && $d['seller'] === 'Shop' && $d['details']['brand'] === 'Acme', 'fields');
+        check($d['details']['tables'][0]['rows'][0][1] === 'M', 'tables');
+        $v = $d['details']['variants'][0];
+        check($v['current'] === true && $v['size_alt'] === 'M' && $v['price'] == 1990 && $v['stock'] === Stock::OFFLINE_ONLY && $v['quantity'] === 3, 'variant');
+        $o = $d['details']['offers'][0];
+        check($o['seller'] === 'Other' && $o['current'] === false && $o['price'] == 2100, 'offer');
+    },
+    'нет описания — PageException no_details с полями цены' => function () {
+        $f = new Fake();
+        $f->add(422, ['url' => URL, 'currency' => 'RUB', 'title' => 'Phone', 'seller' => null, 'details' => null,
+            'error' => ['code' => 'no_details', 'message' => 'No description'], 'cached' => false]);
+        $e = thrown(fn () => $f->client()->details(URL));
+        check($e instanceof PageException && $e->getErrorCode() === 'no_details', 'PageException');
+        check($e->getPartial()['title'] === 'Phone' && $e->getPartial()['details'] === null, 'partial');
+    },
+    'цена и описание: без цены price null и price_error' => function () {
+        $f = new Fake();
+        $f->add(200, ['url' => URL, 'price' => null, 'old_price' => null, 'currency' => null, 'stock' => 'unknown', 'title' => 'Machine',
+            'seller' => null, 'details' => ['brand' => 'Acme', 'specs' => [['name' => 'Power', 'value' => '5 kW']]], 'source' => null,
+            'price_error' => ['code' => 'no_price', 'message' => 'Price on request'], 'checked_at' => '2026-12-20T10:00:00Z', 'cached' => false]);
+        $p = $f->client()->product(URL);
+        check(str_ends_with($f->requests[0][1], '/v1/product'), 'POST /v1/product');
+        check($p['price'] === null && $p['stock'] === Stock::UNKNOWN && $p['price_error']['code'] === 'no_price', 'price_error');
+        check($p['details']['specs'][0]['value'] === '5 kW', 'details');
+    },
+    'цена и описание одним ответом' => function () {
+        $f = new Fake();
+        $f->add(200, ['url' => URL, 'price' => 12990, 'old_price' => null, 'currency' => 'RUB', 'stock' => 'in_transit', 'title' => 'Phone',
+            'seller' => 'Shop', 'details' => ['brand' => 'Acme'], 'source' => 'site', 'price_error' => null, 'cached' => false]);
+        $p = $f->client()->product(URL);
+        check($p['price'] == 12990 && $p['stock'] === Stock::IN_TRANSIT && $p['seller'] === 'Shop', 'price');
+        check($p['details']['brand'] === 'Acme' && $p['price_error'] === null, 'details');
     },
     'ошибки бросаются сразу, без повторов' => function () {
         foreach ([[401, 'invalid_key'], [402, 'no_subscription'], [400, 'invalid_url'], [429, 'quota_exceeded']] as [$status, $code]) {

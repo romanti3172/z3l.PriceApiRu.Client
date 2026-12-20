@@ -1,6 +1,6 @@
 # z3l.PriceApiRu.Client — клиент PriceAPI для .NET
 
-Цена, наличие, фото и характеристики товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
+Цена, наличие, описание, размеры и предложения продавцов товара по ссылке с любого сайта через [PriceAPI](https://priceapi.ru).
 Работает на .NET 8+ и .NET Framework 4.6.2+ (netstandard2.0).
 
 ## Установка
@@ -25,13 +25,13 @@ using var api = new PriceApiClient("pa_ваш_ключ", new PriceApiClientOptio
 try
 {
     var p = await api.GetPriceAsync("https://www.wildberries.ru/catalog/1859943327/detail.aspx");
-    Console.WriteLine($"{p.Title}: {p.Price} {p.Currency} (было {p.OldPrice}), {p.Stock}");
-    Console.WriteLine($"Бренд {p.Details?.Brand}, артикул {p.Details?.Sku}");
+    Console.WriteLine($"{p.Title}: {p.Price} {p.Currency} (было {p.OldPrice}), {p.Stock}, продавец {p.Seller}");
+    if (p.Stock == StockStates.InStock) Console.WriteLine("Можно купить");
 }
 catch (PriceApiPageException e) when (e.Code == "no_price")
 {
-    // страница загрузилась, но цены нет («цена по запросу»): то, что нашлось, — в e.Partial
-    Console.WriteLine($"Нет цены: {e.Partial?.Title}");
+    // страница загрузилась, но цены нет («цена по запросу»): название, наличие, продавец — в e.Partial
+    Console.WriteLine($"Нет цены: {e.Partial?.Title}, {e.Partial?.Stock}");
 }
 catch (PriceApiTimeoutException)
 {
@@ -42,6 +42,28 @@ catch (PriceApiException e)
     // e.StatusCode и e.Code: 401 invalid_key, 402 no_subscription, 429 quota_exceeded, 400 invalid_url...
     Console.WriteLine(e.Message);
 }
+```
+
+`Stock` — одно из `in_stock`, `on_order` (под заказ), `in_transit` (в пути), `offline_only` (только в магазинах
+сети), `out_of_stock`, `unknown`; константы — в `StockStates`.
+
+## Описание товара
+
+`GetDetailsAsync` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
+с ценой и наличием, предложения других продавцов. `GetProductAsync` — цена и описание одним ответом.
+Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
+Цена и описание тратят по 1 запросу; страница без описания — `PriceApiPageException` с кодом `no_details`, бесплатно.
+
+```csharp
+var d = await api.GetDetailsAsync(url);
+Console.WriteLine($"Бренд {d.Details?.Brand}, артикул {d.Details?.Sku}");
+foreach (var v in d.Details?.Variants ?? new())
+    Console.WriteLine($"{v.Color} {v.Size} ({v.SizeAlt}): {v.Price} {d.Currency}, {v.Stock}");
+foreach (var o in d.Details?.Offers ?? new())
+    Console.WriteLine($"{o.Seller}: {o.Price} {d.Currency}");
+
+var both = await api.GetProductAsync(url);
+if (both.Price == null) Console.WriteLine($"Цены нет: {both.PriceError?.Code}");
 ```
 
 ## Много ссылок

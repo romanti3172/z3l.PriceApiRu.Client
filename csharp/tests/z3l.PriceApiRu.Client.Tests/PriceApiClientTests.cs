@@ -10,8 +10,8 @@ public class PriceApiClientTests
 {
     const string Url = "https://shop.example.ru/product/1";
     const string PriceJson = """
-        {"url":"https://shop.example.ru/product/1","price":12990.00,"old_price":15990,"currency":"RUB","in_stock":true,"stock":"in_stock",
-         "title":"Phone","details":{"brand":"Acme","specs":[{"name":"Storage","value":"256 GB"}]},"source":"jsonld","city":null,
+        {"url":"https://shop.example.ru/product/1","price":12990.00,"old_price":15990,"currency":"RUB","stock":"in_stock",
+         "title":"Phone","seller":"Acme Store","source":"jsonld","city":null,
          "checked_at":"2026-10-31T20:15:04Z","cached":false}
         """;
 
@@ -60,10 +60,8 @@ public class PriceApiClientTests
         Assert.Equal(12990m, price.Price);
         Assert.Equal(15990m, price.OldPrice);
         Assert.Equal("RUB", price.Currency);
-        Assert.True(price.InStock);
-        Assert.Equal("in_stock", price.Stock);
-        Assert.Equal("Acme", price.Details!.Brand);
-        Assert.Equal("256 GB", price.Details.Specs![0].Value);
+        Assert.Equal(StockStates.InStock, price.Stock);
+        Assert.Equal("Acme Store", price.Seller);
         Assert.Equal(new DateTimeOffset(2026, 10, 31, 20, 15, 4, TimeSpan.Zero), price.CheckedAt);
         Assert.Equal(new[] { TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(3) }, pauses);
         Assert.Equal(3, fake.Requests.Count);
@@ -96,8 +94,8 @@ public class PriceApiClientTests
     public async Task Price_no_price_is_a_page_exception_with_what_was_found()
     {
         fake.Answers.Enqueue((422, """
-            {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"in_stock":true,"stock":"in_stock","title":"Price on request",
-             "details":{"brand":"Acme"},"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"},"cached":false}
+            {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"stock":"in_stock","title":"Price on request",
+             "seller":null,"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"},"cached":false}
             """, null));
 
         var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetPriceAsync(Url));
@@ -105,9 +103,97 @@ public class PriceApiClientTests
         Assert.Equal(422, e.StatusCode);
         Assert.Equal("no_price", e.Code);
         Assert.Equal("Price on request", e.Partial!.Title);
-        Assert.Equal("Acme", e.Partial.Details!.Brand);
+        Assert.Equal(StockStates.InStock, e.Partial.Stock);
         Assert.Null(e.Partial.Price);
         Assert.Single(fake.Requests);
+    }
+
+    /// <summary>Описание: размеры, предложения, таблицы; запрос — POST /v1/details.</summary>
+    [Fact]
+    public async Task Details_reads_variants_and_offers()
+    {
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","title":"Dress","seller":"Shop","currency":"RUB",
+             "details":{"image":"https://i/1.jpg","images":["https://i/1.jpg"],"description":"Text","brand":"Acme","mpn":null,"sku":"A1",
+               "categories":["Women","Dresses"],"specs":[{"name":"Material","value":"Cotton"}],
+               "tables":[{"title":"Sizes","columns":["RU","INT"],"rows":[["48","M"]]}],
+               "variants":[{"url":null,"color":"Red","size":"48","size_alt":"M","current":true,"price":1990,"old_price":2990,"stock":"offline_only","quantity":3,"image":null}],
+               "offers":[{"url":"https://shop.example.ru/product/1?seller=2","seller":"Other","current":false,"price":2100,"old_price":null,"stock":"in_stock","quantity":null}]},
+             "city":"moscow","checked_at":"2026-12-20T10:00:00Z","cached":true}
+            """, null));
+
+        var d = await Client().GetDetailsAsync(Url);
+
+        Assert.Equal("/v1/details", Assert.Single(fake.Requests).Path);
+        Assert.Equal("Dress", d.Title);
+        Assert.Equal("Shop", d.Seller);
+        Assert.Equal("Acme", d.Details!.Brand);
+        Assert.Equal("Cotton", d.Details.Specs![0].Value);
+        Assert.Equal("M", d.Details.Tables![0].Rows![0][1]);
+        var v = Assert.Single(d.Details.Variants!);
+        Assert.True(v.Current);
+        Assert.Equal("M", v.SizeAlt);
+        Assert.Equal(1990m, v.Price);
+        Assert.Equal(StockStates.OfflineOnly, v.Stock);
+        Assert.Equal(3, v.Quantity);
+        var o = Assert.Single(d.Details.Offers!);
+        Assert.Equal("Other", o.Seller);
+        Assert.False(o.Current);
+        Assert.Equal(2100m, o.Price);
+        Assert.True(d.Cached);
+    }
+
+    /// <summary>Страница без описания — исключение no_details с полями цены.</summary>
+    [Fact]
+    public async Task Details_no_details_is_a_page_exception()
+    {
+        fake.Answers.Enqueue((422, """
+            {"url":"https://shop.example.ru/product/1","currency":"RUB","title":"Phone","seller":null,"details":null,
+             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetDetailsAsync(Url));
+
+        Assert.Equal("no_details", e.Code);
+        Assert.Equal("Phone", e.Partial!.Title);
+        Assert.Null(e.Partial.Details);
+    }
+
+    /// <summary>Цена и описание: без цены price null и price_error.</summary>
+    [Fact]
+    public async Task Product_without_a_price_has_price_error_and_details()
+    {
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","price":null,"old_price":null,"currency":null,"stock":"unknown","title":"Machine",
+             "seller":null,"details":{"brand":"Acme","specs":[{"name":"Power","value":"5 kW"}]},"source":null,
+             "price_error":{"code":"no_price","message":"Price on request"},"city":null,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var p = await Client().GetProductAsync(Url);
+
+        Assert.Equal("/v1/product", Assert.Single(fake.Requests).Path);
+        Assert.Null(p.Price);
+        Assert.Equal(StockStates.Unknown, p.Stock);
+        Assert.Equal("no_price", p.PriceError!.Code);
+        Assert.Equal("5 kW", p.Details!.Specs![0].Value);
+    }
+
+    /// <summary>Цена и описание одним ответом.</summary>
+    [Fact]
+    public async Task Product_reads_price_and_details()
+    {
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","price":12990,"old_price":null,"currency":"RUB","stock":"in_transit","title":"Phone",
+             "seller":"Shop","details":{"brand":"Acme"},"source":"site","price_error":null,"city":null,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var p = await Client().GetProductAsync(Url);
+
+        Assert.Equal(12990m, p.Price);
+        Assert.Equal(StockStates.InTransit, p.Stock);
+        Assert.Equal("Shop", p.Seller);
+        Assert.Equal("Acme", p.Details!.Brand);
+        Assert.Null(p.PriceError);
     }
 
     /// <summary>Ошибки бросаются сразу, без повторов.</summary>
