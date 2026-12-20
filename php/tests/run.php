@@ -122,7 +122,7 @@ $tests = [
     'описание: размеры, предложения, таблицы; POST /v1/details' => function () {
         $f = new Fake();
         $f->add(200, ['url' => URL, 'title' => 'Dress', 'seller' => 'Shop', 'currency' => 'RUB',
-            'details' => ['image' => 'https://i/1.jpg', 'brand' => 'Acme', 'sku' => 'A1', 'categories' => ['Women', 'Dresses'],
+            'details' => ['image' => 'https://i/1.jpg', 'brand' => 'Acme', 'sku' => 'A1', 'rating' => 4.7, 'reviews' => 55, 'categories' => ['Women', 'Dresses'],
                 'specs' => [['name' => 'Material', 'value' => 'Cotton']],
                 'tables' => [['title' => 'Sizes', 'columns' => ['RU', 'INT'], 'rows' => [['48', 'M']]]],
                 'variants' => [['url' => null, 'color' => 'Red', 'size' => '48', 'size_alt' => 'M', 'current' => true,
@@ -134,6 +134,7 @@ $tests = [
         check(count($f->requests) === 1 && str_ends_with($f->requests[0][1], '/v1/details'), 'POST /v1/details');
         check($d['title'] === 'Dress' && $d['seller'] === 'Shop' && $d['details']['brand'] === 'Acme', 'fields');
         check($d['details']['tables'][0]['rows'][0][1] === 'M', 'tables');
+        check($d['details']['rating'] == 4.7 && $d['details']['reviews'] === 55, 'rating');
         $v = $d['details']['variants'][0];
         check($v['current'] === true && $v['size_alt'] === 'M' && $v['price'] == 1990 && $v['stock'] === Stock::OFFLINE_ONLY && $v['quantity'] === 3, 'variant');
         $o = $d['details']['offers'][0];

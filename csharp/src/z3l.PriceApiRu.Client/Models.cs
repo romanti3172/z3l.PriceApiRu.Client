@@ -126,6 +126,10 @@ public sealed class ProductDetails
     [JsonPropertyName("mpn")] public string? Mpn { get; set; }
     /// <summary>Собственный артикул магазина.</summary>
     [JsonPropertyName("sku")] public string? Sku { get; set; }
+    /// <summary>Оценка покупателей по пятибалльной шкале, как её показывает страница товара.</summary>
+    [JsonPropertyName("rating")] public decimal? Rating { get; set; }
+    /// <summary>Сколько отзывов за оценкой (оценок, если магазин сообщает только их).</summary>
+    [JsonPropertyName("reviews")] public int? Reviews { get; set; }
     /// <summary>Основные характеристики в порядке страницы.</summary>
     [JsonPropertyName("specs")] public List<ProductSpec>? Specs { get; set; }
     /// <summary>Категории из «хлебных крошек», от самой широкой.</summary>

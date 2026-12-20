@@ -199,7 +199,7 @@ func TestPriceWithAPriceHasNoPriceError(t *testing.T) {
 func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"url": testURL, "title": "Dress", "seller": "Shop", "currency": "RUB",
-		"details": map[string]any{"image": "https://i/1.jpg", "brand": "Acme", "sku": "A1", "categories": []any{"Women", "Dresses"},
+		"details": map[string]any{"image": "https://i/1.jpg", "brand": "Acme", "sku": "A1", "rating": 4.7, "reviews": 55, "categories": []any{"Women", "Dresses"},
 			"specs":  []any{map[string]any{"name": "Material", "value": "Cotton"}},
 			"tables": []any{map[string]any{"title": "Sizes", "columns": []any{"RU", "INT"}, "rows": []any{[]any{"48", "M"}}}},
 			"variants": []any{map[string]any{"url": nil, "color": "Red", "size": "48", "size_alt": "M", "current": true,
@@ -214,7 +214,8 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 	if len(f.requests) != 1 || f.requests[0].path != "/v1/details" {
 		t.Fatalf("requests %+v", f.requests)
 	}
-	if *d.Title != "Dress" || *d.Seller != "Shop" || *d.Details.Brand != "Acme" || d.Details.Tables[0].Rows[0][1] != "M" || !d.Cached {
+	if *d.Title != "Dress" || *d.Seller != "Shop" || *d.Details.Brand != "Acme" || d.Details.Tables[0].Rows[0][1] != "M" || !d.Cached ||
+		*d.Details.Rating != 4.7 || *d.Details.Reviews != 55 {
 		t.Fatalf("fields %+v", d)
 	}
 	v := d.Details.Variants[0]

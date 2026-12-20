@@ -128,6 +128,8 @@ class Details:
     brand: Optional[str] = None
     mpn: Optional[str] = None  # артикул производителя
     sku: Optional[str] = None  # артикул магазина
+    rating: Optional[float] = None  # оценка покупателей по пятибалльной шкале
+    reviews: Optional[int] = None  # сколько отзывов за оценкой (оценок, если магазин сообщает только их)
     specs: Optional[List[Spec]] = None  # характеристики в порядке страницы
     categories: Optional[List[str]] = None  # категории из «хлебных крошек», от самой широкой
     tables: Optional[List[Table]] = None  # таблицы размеров и моделей

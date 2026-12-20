@@ -46,8 +46,10 @@ type Details struct {
 	Images      []string `json:"images"`
 	Description *string  `json:"description"`
 	Brand       *string  `json:"brand"`
-	MPN         *string  `json:"mpn"` // артикул производителя
-	SKU         *string  `json:"sku"` // артикул магазина
+	MPN         *string  `json:"mpn"`     // артикул производителя
+	SKU         *string  `json:"sku"`     // артикул магазина
+	Rating      *float64 `json:"rating"`  // оценка покупателей по пятибалльной шкале
+	Reviews     *int     `json:"reviews"` // сколько отзывов за оценкой (оценок, если магазин сообщает только их)
 	Specs       []Spec   `json:"specs"`
 	Categories  []string `json:"categories"` // из «хлебных крошек», от самой широкой
 	Tables      []Table  `json:"tables"`

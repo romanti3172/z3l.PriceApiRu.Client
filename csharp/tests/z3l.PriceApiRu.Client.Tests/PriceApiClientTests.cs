@@ -137,7 +137,7 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((200, """
             {"url":"https://shop.example.ru/product/1","title":"Dress","seller":"Shop","currency":"RUB",
-             "details":{"image":"https://i/1.jpg","images":["https://i/1.jpg"],"description":"Text","brand":"Acme","mpn":null,"sku":"A1",
+             "details":{"image":"https://i/1.jpg","images":["https://i/1.jpg"],"description":"Text","brand":"Acme","mpn":null,"sku":"A1","rating":4.7,"reviews":55,
                "categories":["Women","Dresses"],"specs":[{"name":"Material","value":"Cotton"}],
                "tables":[{"title":"Sizes","columns":["RU","INT"],"rows":[["48","M"]]}],
                "variants":[{"url":null,"color":"Red","size":"48","size_alt":"M","current":true,"price":1990,"old_price":2990,"stock":"offline_only","quantity":3,"image":null}],
@@ -152,6 +152,8 @@ public class PriceApiClientTests
         Assert.Equal("Shop", d.Seller);
         Assert.Equal("Acme", d.Details!.Brand);
         Assert.Equal("Cotton", d.Details.Specs![0].Value);
+        Assert.Equal(4.7m, d.Details.Rating);
+        Assert.Equal(55, d.Details.Reviews);
         Assert.Equal("M", d.Details.Tables![0].Rows![0][1]);
         var v = Assert.Single(d.Details.Variants!);
         Assert.True(v.Current);

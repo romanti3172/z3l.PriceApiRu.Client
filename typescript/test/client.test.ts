@@ -95,7 +95,7 @@ test("описание: размеры, предложения, таблицы; 
   const f = fake();
   f.answers.push({ status: 200, body: {
     url: URL_, title: "Dress", seller: "Shop", currency: "RUB",
-    details: { image: "https://i/1.jpg", images: ["https://i/1.jpg"], description: "Text", brand: "Acme", mpn: null, sku: "A1",
+    details: { image: "https://i/1.jpg", images: ["https://i/1.jpg"], description: "Text", brand: "Acme", mpn: null, sku: "A1", rating: 4.7, reviews: 55,
       categories: ["Women", "Dresses"], specs: [{ name: "Material", value: "Cotton" }],
       tables: [{ title: "Sizes", columns: ["RU", "INT"], rows: [["48", "M"]] }],
       variants: [{ url: null, color: "Red", size: "48", size_alt: "M", current: true, price: 1990, old_price: 2990, stock: "offline_only", quantity: 3, image: null }],
@@ -109,6 +109,8 @@ test("описание: размеры, предложения, таблицы; 
   assert.equal(d.seller, "Shop");
   assert.equal(d.details?.brand, "Acme");
   assert.equal(d.details?.tables?.[0].rows[0][1], "M");
+  assert.equal(d.details?.rating, 4.7);
+  assert.equal(d.details?.reviews, 55);
   const v = d.details!.variants![0];
   assert.equal(v.current, true);
   assert.equal(v.size_alt, "M");

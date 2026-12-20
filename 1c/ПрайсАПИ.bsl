@@ -81,7 +81,7 @@
 // Возвращаемое значение:
 //   Соответствие - "title", "seller", "currency" (валюта цен размеров и предложений), "city", "checked_at",
 //   "cached" и "details":
-//     image, images, description, brand, mpn, sku, categories, specs (name, value), tables (title, columns, rows),
+//     image, images, description, brand, mpn, sku, rating (оценка из 5), reviews (число отзывов), categories, specs (name, value), tables (title, columns, rows),
 //     variants - Массив: url, color, size, size_alt, current, price, old_price, stock, quantity, image;
 //     offers   - Массив: url, seller, current, price, old_price, stock, quantity.
 //   Страница загрузилась, а описания на ней нет — обычный ответ с "details" = Неопределено (лимит не тратит).

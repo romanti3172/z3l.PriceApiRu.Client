@@ -117,7 +117,7 @@ class ClientTests(unittest.TestCase):
         self.fake.add(200, {
             "url": URL, "title": "Dress", "seller": "Shop", "currency": "RUB",
             "details": {"image": "https://i/1.jpg", "images": ["https://i/1.jpg"], "description": "Text", "brand": "Acme",
-                        "mpn": None, "sku": "A1", "categories": ["Women", "Dresses"],
+                        "mpn": None, "sku": "A1", "rating": 4.7, "reviews": 55, "categories": ["Women", "Dresses"],
                         "specs": [{"name": "Material", "value": "Cotton"}],
                         "tables": [{"title": "Sizes", "columns": ["RU", "INT"], "rows": [["48", "M"]]}],
                         "variants": [{"url": None, "color": "Red", "size": "48", "size_alt": "M", "current": True, "price": 1990,
@@ -133,6 +133,8 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(d.seller, "Shop")
         self.assertEqual(d.details.brand, "Acme")
         self.assertEqual(d.details.specs[0].value, "Cotton")
+        self.assertEqual(d.details.rating, 4.7)
+        self.assertEqual(d.details.reviews, 55)
         self.assertEqual(d.details.tables[0].rows[0][1], "M")
         v = d.details.variants[0]
         self.assertTrue(v.current)
