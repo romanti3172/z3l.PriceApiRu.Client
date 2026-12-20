@@ -8,7 +8,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
 
     <PackageId>z3l.PriceApiRu.Client</PackageId>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Authors>z3l</Authors>
     <Description>Клиент PriceAPI (priceapi.ru): цена, наличие, название, фото и характеристики товара по ссылке с любого сайта. Сам дожидается загрузки страницы (ответ 202 pending) и повторяет запрос.</Description>
     <PackageTags>price;priceapi;scraping;ecommerce;marketplace;wildberries;ozon;api-client</PackageTags>
