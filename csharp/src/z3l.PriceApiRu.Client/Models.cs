@@ -30,6 +30,13 @@ public sealed class PriceResult
     [JsonPropertyName("price_error")] public ApiErrorInfo? PriceError { get; set; }
     /// <summary>Город, для которого цена; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>
+    /// Сколько запросов лимита занял ответ: цена — 1, или 2, если применён город (сайт цену по городу знает и это не его
+    /// город по умолчанию); 0 — ответ лимит не тратит (страница без цены).
+    /// </summary>
+    [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
@@ -48,12 +55,22 @@ public sealed class DetailsResult
     /// <summary>Валюта цен размеров и предложений (ISO 4217); null, если на странице нет цены.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
     /// <summary>
-    /// Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов; null, если страница загрузилась,
-    /// а описания на ней нет (такой ответ лимит не тратит).
+    /// Фото, описание, бренд, артикулы, оценка, категории, характеристики, размеры, предложения продавцов. Если страница
+    /// загрузилась, а описания на ней нет, — то немногое, что нашлось (категории, артикул), или null, а
+    /// <see cref="DetailsError"/> говорит почему.
     /// </summary>
     [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
+    /// <summary>
+    /// Почему нет описания, если страница загрузилась, а описания на ней нет: no_details (или no_price — нет ни цены,
+    /// ни описания). Такой ответ лимит не тратит. null, если описание есть.
+    /// </summary>
+    [JsonIgnore] public ApiErrorInfo? DetailsError { get; set; }
     /// <summary>Город, для которого цены; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>Сколько запросов лимита занял ответ: 1; 0 — ответ лимит не тратит (описания нет).</summary>
+    [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
@@ -82,12 +99,19 @@ public sealed class ProductResult
     [JsonPropertyName("seller")] public string? Seller { get; set; }
     /// <summary>Откуда взята цена; null, если цены нет.</summary>
     [JsonPropertyName("source")] public string? Source { get; set; }
-    /// <summary>Фото, описание, бренд, артикулы, характеристики, размеры, предложения продавцов; null, если описания нет.</summary>
+    /// <summary>Фото, описание, бренд, артикулы, оценка, характеристики, размеры, предложения продавцов; без описания — то немногое, что нашлось (категории, артикул), или null.</summary>
     [JsonPropertyName("details")] public ProductDetails? Details { get; set; }
     /// <summary>Почему нет цены (no_price, price_not_in_text...); null, если цена есть. Нет ни цены, ни описания — ответ лимит не тратит.</summary>
     [JsonPropertyName("price_error")] public ApiErrorInfo? PriceError { get; set; }
     /// <summary>Город, для которого цена; null, если неизвестен.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>
+    /// Сколько запросов лимита занял ответ: за цену 1 (2, если применён город) и 1 за описание, каждое — только если
+    /// оно есть; 0 — ответ лимит не тратит (нет ни цены, ни описания).
+    /// </summary>
+    [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
@@ -193,6 +217,12 @@ public sealed class ProductSpec
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     /// <summary>Значение.</summary>
     [JsonPropertyName("value")] public string Value { get; set; } = "";
+    /// <summary>Постоянный ключ основной характеристики недвижимости и авто (area, rooms, floor, year, mileage...); null у остальных.</summary>
+    [JsonPropertyName("key")] public string? Key { get; set; }
+    /// <summary>Значение числом в одной единице: 64.3 для «64,3 м²»; null, если значение не число или у характеристики нет ключа.</summary>
+    [JsonPropertyName("number")] public decimal? Number { get; set; }
+    /// <summary>Значение кодом из короткого списка: at для «автоматическая»; null у остальных.</summary>
+    [JsonPropertyName("code")] public string? Code { get; set; }
 }
 
 /// <summary>Таблица размеров или моделей со страницы товара.</summary>
@@ -229,6 +259,10 @@ public sealed class PricesItem
     [JsonPropertyName("source")] public string? Source { get; set; }
     /// <summary>Город, для которого цена.</summary>
     [JsonPropertyName("city")] public string? City { get; set; }
+    /// <summary>Сколько запросов лимита заняла ссылка: 1, или 2, если применён город; 0 у ссылки с ошибкой.</summary>
+    [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения по этой ссылке (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Ошибка по этой ссылке, если статус error.</summary>
     [JsonPropertyName("error")] public ApiErrorInfo? Error { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
@@ -249,6 +283,26 @@ public sealed class ApiErrorInfo
     [JsonPropertyName("message")] public string? Message { get; set; }
     /// <summary>Заголовок страницы, которая загрузилась без цены, если он есть.</summary>
     [JsonPropertyName("page_title")] public string? PageTitle { get; set; }
+}
+
+/// <summary>
+/// Предупреждение в обычном ответе: запрос выполнен, но не совсем как просили. Коды — в <see cref="WarningCodes"/>.
+/// </summary>
+public sealed class ApiWarning
+{
+    /// <summary>Код: city_not_supported, city_not_available.</summary>
+    [JsonPropertyName("code")] public string Code { get; set; } = "";
+    /// <summary>Текст предупреждения.</summary>
+    [JsonPropertyName("message")] public string? Message { get; set; }
+}
+
+/// <summary>Коды предупреждений (<see cref="ApiWarning.Code"/>).</summary>
+public static class WarningCodes
+{
+    /// <summary>Параметр city для этого сайта не поддерживается: цена — та, что сайт показывает без выбора города.</summary>
+    public const string CityNotSupported = "city_not_supported";
+    /// <summary>Сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию.</summary>
+    public const string CityNotAvailable = "city_not_available";
 }
 
 /// <summary>Товар на странице результатов поиска или категории.</summary>
@@ -291,8 +345,10 @@ public sealed class SearchResult
     [JsonPropertyName("total")] public int? Total { get; set; }
     /// <summary>Товары страницы.</summary>
     [JsonPropertyName("items")] public List<SearchItem> Items { get; set; } = new();
-    /// <summary>Сколько ответов лимита занял этот ответ.</summary>
+    /// <summary>Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город.</summary>
     [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ из сохранённой загрузки.</summary>
@@ -314,8 +370,10 @@ public sealed class CategoryResult
     [JsonPropertyName("total")] public int? Total { get; set; }
     /// <summary>Товары страницы.</summary>
     [JsonPropertyName("items")] public List<SearchItem> Items { get; set; } = new();
-    /// <summary>Сколько ответов лимита занял этот ответ.</summary>
+    /// <summary>Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город.</summary>
     [JsonPropertyName("cost")] public int Cost { get; set; }
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
     /// <summary>true — ответ из сохранённой загрузки.</summary>
@@ -372,7 +430,11 @@ public sealed class PriceOptions
 {
     /// <summary>Сколько секунд сохранённый ответ считается свежим (300..604800, на сервере по умолчанию 3600).</summary>
     public int? MaxAge { get; set; }
-    /// <summary>Ключ города, см. <see cref="PriceApiClient.GetSitesAsync"/>.</summary>
+    /// <summary>
+    /// Ключ города, см. <see cref="PriceApiClient.GetSitesAsync"/>. Работает только на сайтах из
+    /// <see cref="SitesInfo.CitySites"/>; на остальных ответ — без города, с предупреждением в Warnings. Цена для
+    /// города, отличного от города сайта по умолчанию, стоит 2 запроса. На urltoprice.com городов нет.
+    /// </summary>
     public string? City { get; set; }
     /// <summary>Сколько всего ждать ответа, с учётом догрузки страниц. По умолчанию <see cref="PriceApiClientOptions.Timeout"/>.</summary>
     public TimeSpan? Timeout { get; set; }
@@ -385,7 +447,10 @@ public sealed class ListOptions
     public int? Page { get; set; }
     /// <summary>Сколько секунд сохранённая страница считается свежей (60..3600, на сервере по умолчанию 600).</summary>
     public int? MaxAge { get; set; }
-    /// <summary>Ключ города.</summary>
+    /// <summary>
+    /// Ключ города; работает только на сайтах из <see cref="SitesInfo.CitySites"/>, на остальных — предупреждение в
+    /// Warnings. С применённым городом страница стоит вдвое больше. На urltoprice.com городов нет.
+    /// </summary>
     public string? City { get; set; }
     /// <summary>Сколько всего ждать ответа. По умолчанию <see cref="PriceApiClientOptions.Timeout"/>.</summary>
     public TimeSpan? Timeout { get; set; }

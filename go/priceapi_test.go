@@ -237,8 +237,69 @@ func TestNoDetailsIsAnAnswerWithoutDetails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *d.Title != "Phone" || d.Details != nil {
+	if *d.Title != "Phone" || d.Details != nil || d.DetailsError == nil || d.DetailsError.Code != "no_details" || d.Cost != 0 {
 		t.Fatalf("answer %#v", d)
+	}
+}
+
+// TestNoDetailsKeepsWhatWasFound проверяет: без описания страница может нести немногое найденное — категории, артикул.
+func TestNoDetailsKeepsWhatWasFound(t *testing.T) {
+	f := newFake(t)
+	f.add(422, map[string]any{"url": testURL, "currency": nil, "title": "Phone", "seller": nil,
+		"details": map[string]any{"image": nil, "sku": "A-1", "categories": []any{"Phones"}, "specs": nil},
+		"error":   map[string]any{"code": "no_details", "message": "No description"}, "cached": false}, 0)
+	d, err := f.client(0).Details(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Details == nil || *d.Details.SKU != "A-1" || !reflect.DeepEqual(d.Details.Categories, []string{"Phones"}) ||
+		d.DetailsError == nil || d.DetailsError.Code != "no_details" {
+		t.Fatalf("answer %#v", d)
+	}
+}
+
+// TestPriceReadsCostAndWarnings проверяет: цена с городом — Cost 2; город, которого у сайта нет, — предупреждение, не ошибка.
+func TestPriceReadsCostAndWarnings(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone",
+		"source": "site", "city": "spb", "cost": 2, "cached": false}, 0)
+	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone",
+		"source": "site", "city": nil, "cost": 1,
+		"warnings": []any{map[string]any{"code": "city_not_supported", "message": "The city parameter is not supported"}}, "cached": false}, 0)
+	c := f.client(0)
+	spb, err := c.Price(context.Background(), testURL, &PriceOptions{City: "spb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := c.Price(context.Background(), testURL, &PriceOptions{City: "spb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spb.Cost != 2 || spb.Warnings != nil || *spb.Source != "site" {
+		t.Fatalf("spb %+v", spb)
+	}
+	if other.Cost != 1 || len(other.Warnings) != 1 || other.Warnings[0].Code != WarningCityNotSupported {
+		t.Fatalf("other %+v", other)
+	}
+}
+
+// TestDetailsSpecsReadKeyNumberAndCode проверяет: характеристики с постоянным ключом несут значение числом или кодом.
+func TestDetailsSpecsReadKeyNumberAndCode(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "currency": "RUB", "title": "Car", "seller": nil,
+		"details": map[string]any{"specs": []any{
+			map[string]any{"name": "Пробег", "value": "64 300 км", "key": "mileage", "number": 64300},
+			map[string]any{"name": "Коробка", "value": "автоматическая", "key": "transmission", "code": "at"},
+			map[string]any{"name": "Цвет", "value": "белый"}}},
+		"city": nil, "cost": 1, "cached": false}, 0)
+	d, err := f.client(0).Details(context.Background(), testURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := d.Details.Specs
+	if *sp[0].Key != "mileage" || *sp[0].Number != 64300 || *sp[1].Key != "transmission" || *sp[1].Code != "at" ||
+		sp[2].Key != nil || d.DetailsError != nil || d.Cost != 1 {
+		t.Fatalf("specs %+v", d)
 	}
 }
 
@@ -327,7 +388,8 @@ func TestRateLimitServerErrorAndNetworkFailureAreRetried(t *testing.T) {
 func TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"results": []any{
-		map[string]any{"url": "https://a.ru/1", "status": "ok", "price": 100},
+		map[string]any{"url": "https://a.ru/1", "status": "ok", "price": 100, "cost": 1,
+			"warnings": []any{map[string]any{"code": "city_not_available", "message": "m"}}},
 		map[string]any{"url": "https://b.ru/2", "status": "pending"},
 		map[string]any{"url": "https://c.ru/3", "status": "error", "error": map[string]any{"code": "not_loaded", "message": "m"}},
 	}, "pending": 1, "retry_after": 10}, 0)
@@ -343,7 +405,8 @@ func TestPricesRepeatOnlyThePendingURLsAndKeepTheOrder(t *testing.T) {
 		statuses = append(statuses, it.Status)
 	}
 	if !reflect.DeepEqual(urls, []string{"https://a.ru/1", "https://b.ru/2", "https://c.ru/3"}) ||
-		!reflect.DeepEqual(statuses, []string{"ok", "ok", "error"}) || *items[1].Price != 200 || items[2].Error.Code != "not_loaded" {
+		!reflect.DeepEqual(statuses, []string{"ok", "ok", "error"}) || *items[1].Price != 200 || items[2].Error.Code != "not_loaded" ||
+		items[0].Cost != 1 || items[0].Warnings[0].Code != WarningCityNotAvailable || items[2].Cost != 0 {
 		t.Fatalf("items %+v", items)
 	}
 	if !reflect.DeepEqual(f.pauses, secs(10)) || !reflect.DeepEqual(f.requests[1].body["urls"], []any{"https://b.ru/2"}) {
@@ -394,13 +457,15 @@ func TestPricesAreSentBy100(t *testing.T) {
 func TestSearchWaitsForPending(t *testing.T) {
 	f := newFake(t)
 	f.add(202, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
-	f.add(200, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 1, "cached": false,
-		"items": []any{map[string]any{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000}}}, 0)
+	f.add(200, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2, "cached": false,
+		"warnings": []any{map[string]any{"code": "city_not_available", "message": "m"}},
+		"items":    []any{map[string]any{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000}}}, 0)
 	r, err := f.client(0).Search(context.Background(), "wildberries.ru", "ноутбук", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *r.Total != 1000 || *r.Items[0].Price != 50000 || len(f.requests) != 2 || f.requests[0].body["query"] != "ноутбук" {
+	if *r.Total != 1000 || *r.Items[0].Price != 50000 || len(f.requests) != 2 || f.requests[0].body["query"] != "ноутбук" ||
+		r.Cost != 2 || r.Warnings[0].Code != WarningCityNotAvailable {
 		t.Fatalf("search %+v", r)
 	}
 }

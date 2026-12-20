@@ -8,6 +8,7 @@ declare(strict_types=1);
 require __DIR__ . '/../src/Exceptions.php';
 require __DIR__ . '/../src/Client.php';
 require __DIR__ . '/../src/Stock.php';
+require __DIR__ . '/../src/Warning.php';
 
 use Z3l\PriceApiRu\Client;
 use Z3l\PriceApiRu\PageException;
@@ -15,6 +16,7 @@ use Z3l\PriceApiRu\Stock;
 use Z3l\PriceApiRu\PendingTimeoutException;
 use Z3l\PriceApiRu\PriceApiException;
 use Z3l\PriceApiRu\TransportException;
+use Z3l\PriceApiRu\Warning;
 
 const URL = 'https://shop.example.ru/product/1';
 const PRICE = [
@@ -146,6 +148,41 @@ $tests = [
             'error' => ['code' => 'no_details', 'message' => 'No description'], 'cached' => false]);
         $d = $f->client()->details(URL);
         check($d['title'] === 'Phone' && $d['details'] === null && !array_key_exists('error', $d), 'details null');
+        check($d['details_error']['code'] === 'no_details' && $d['cost'] === 0 && !array_key_exists('price_error', $d), 'details_error');
+    },
+    'без описания страница может нести немногое найденное: категории, артикул' => function () {
+        $f = new Fake();
+        $f->add(422, ['url' => URL, 'currency' => null, 'title' => 'Phone', 'seller' => null,
+            'details' => ['image' => null, 'sku' => 'A-1', 'categories' => ['Phones'], 'specs' => null],
+            'error' => ['code' => 'no_details', 'message' => 'No description'], 'cached' => false]);
+        $d = $f->client()->details(URL);
+        check($d['details']['categories'] === ['Phones'] && $d['details']['sku'] === 'A-1', 'found');
+        check($d['details_error']['code'] === 'no_details', 'details_error');
+    },
+    'цена с городом: cost 2; город, которого у сайта нет, — предупреждение' => function () {
+        $f = new Fake();
+        $f->add(200, ['url' => URL, 'price' => 100, 'currency' => 'RUB', 'stock' => 'in_stock', 'title' => 'Phone',
+            'source' => 'site', 'city' => 'spb', 'cost' => 2, 'cached' => false]);
+        $f->add(200, ['url' => URL, 'price' => 100, 'currency' => 'RUB', 'stock' => 'in_stock', 'title' => 'Phone',
+            'source' => 'site', 'city' => null, 'cost' => 1,
+            'warnings' => [['code' => 'city_not_supported', 'message' => 'The city parameter is not supported for shop.example.ru']], 'cached' => false]);
+        $spb = $f->client()->price(URL, ['city' => 'spb']);
+        $other = $f->client()->price(URL, ['city' => 'spb']);
+        check($spb['cost'] === 2 && !array_key_exists('warnings', $spb), 'cost 2');
+        check($other['cost'] === 1 && $other['warnings'][0]['code'] === Warning::CITY_NOT_SUPPORTED, 'warning');
+    },
+    'характеристики с постоянным ключом: число или код' => function () {
+        $f = new Fake();
+        $f->add(200, ['url' => URL, 'currency' => 'RUB', 'title' => 'Car', 'seller' => null, 'details' => ['specs' => [
+            ['name' => 'Пробег', 'value' => '64 300 км', 'key' => 'mileage', 'number' => 64300],
+            ['name' => 'Коробка', 'value' => 'автоматическая', 'key' => 'transmission', 'code' => 'at'],
+            ['name' => 'Цвет', 'value' => 'белый'],
+        ]], 'city' => null, 'cost' => 1, 'cached' => false]);
+        $d = $f->client()->details(URL);
+        $specs = $d['details']['specs'];
+        check($specs[0]['key'] === 'mileage' && $specs[0]['number'] == 64300, 'number');
+        check($specs[1]['key'] === 'transmission' && $specs[1]['code'] === 'at', 'code');
+        check(($specs[2]['key'] ?? null) === null && !array_key_exists('details_error', $d) && $d['cost'] === 1, 'plain');
     },
     'ни цены, ни описания — обычный ответ product() с price_error' => function () {
         $f = new Fake();
@@ -196,7 +233,7 @@ $tests = [
     'пакет: повторяются только ссылки в pending, порядок сохраняется' => function () {
         $f = new Fake();
         $f->add(200, ['results' => [
-            ['url' => 'https://a.ru/1', 'status' => 'ok', 'price' => 100],
+            ['url' => 'https://a.ru/1', 'status' => 'ok', 'price' => 100, 'cost' => 1, 'warnings' => [['code' => 'city_not_available', 'message' => 'm']]],
             ['url' => 'https://b.ru/2', 'status' => 'pending'],
             ['url' => 'https://c.ru/3', 'status' => 'error', 'error' => ['code' => 'not_loaded', 'message' => 'm']],
         ], 'pending' => 1, 'retry_after' => 10]);
@@ -207,6 +244,7 @@ $tests = [
         check(array_column($items, 'url') === ['https://a.ru/1', 'https://b.ru/2', 'https://c.ru/3'], 'order');
         check(array_column($items, 'status') === ['ok', 'ok', 'error'], 'statuses');
         check($items[1]['price'] == 200 && $items[2]['error']['code'] === 'not_loaded', 'items');
+        check($items[0]['cost'] === 1 && $items[0]['warnings'][0]['code'] === Warning::CITY_NOT_AVAILABLE && !isset($items[2]['cost']), 'cost, warnings');
         check($f->pauses == [10], 'pause');
         check($f->requests[1][3]['urls'] === ['https://b.ru/2'], 'only pending repeated');
     },
@@ -231,11 +269,13 @@ $tests = [
     'поиск ждёт pending' => function () {
         $f = new Fake();
         $f->add(202, ['site' => 'wildberries.ru', 'query' => 'ноутбук', 'page' => 1, 'status' => 'pending', 'retry_after' => 5], 5);
-        $f->add(200, ['site' => 'wildberries.ru', 'query' => 'ноутбук', 'page' => 1, 'total' => 1000, 'cost' => 1, 'cached' => false,
+        $f->add(200, ['site' => 'wildberries.ru', 'query' => 'ноутбук', 'page' => 1, 'total' => 1000, 'cost' => 2, 'cached' => false,
+            'warnings' => [['code' => 'city_not_available', 'message' => 'm']],
             'items' => [['url' => 'https://www.wildberries.ru/catalog/1/detail.aspx', 'title' => 'Laptop', 'price' => 50000]]]);
         $result = $f->client()->search('wildberries.ru', 'ноутбук');
         check($result['total'] === 1000 && $result['items'][0]['price'] === 50000 && count($f->requests) === 2, 'search');
         check($f->requests[0][3]['query'] === 'ноутбук', 'utf-8 query');
+        check($result['cost'] === 2 && $result['warnings'][0]['code'] === Warning::CITY_NOT_AVAILABLE, 'cost, warnings');
     },
     'ошибка категории — обычная PriceApiException' => function () {
         $f = new Fake();

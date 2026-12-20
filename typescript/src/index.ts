@@ -24,7 +24,37 @@ export const Stock = {
 } as const satisfies Record<string, Stock>;
 
 /** Одна характеристика товара. */
-export interface Spec { name: string; value: string }
+export interface Spec {
+  /** Название характеристики. */
+  name: string;
+  /** Значение. */
+  value: string;
+  /** Постоянный ключ основной характеристики недвижимости и авто (area, rooms, floor, year, mileage...); у остальных нет. */
+  key?: string | null;
+  /** Значение числом в одной единице: 64.3 для «64,3 м²»; нет, если значение не число или у характеристики нет ключа. */
+  number?: number | null;
+  /** Значение кодом из короткого списка: at для «автоматическая»; у остальных нет. */
+  code?: string | null;
+}
+
+/** Предупреждение в обычном ответе: запрос выполнен, но не совсем как просили. Коды — в WarningCode. */
+export interface ApiWarning {
+  /** Код: city_not_supported, city_not_available. */
+  code: WarningCode | string;
+  /** Текст предупреждения. */
+  message?: string;
+}
+
+/** Коды предупреждений. */
+export type WarningCode = "city_not_supported" | "city_not_available";
+
+/** Коды предупреждений константами. */
+export const WarningCode = {
+  /** Параметр city для этого сайта не поддерживается: цена — та, что сайт показывает без выбора города. */
+  CityNotSupported: "city_not_supported",
+  /** Сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию. */
+  CityNotAvailable: "city_not_available",
+} as const satisfies Record<string, WarningCode>;
 /** Таблица размеров или моделей со страницы товара. */
 export interface Table { title: string | null; columns: string[]; rows: string[][] }
 
@@ -114,6 +144,13 @@ export interface Price {
   price_error: ErrorInfo | null;
   /** Город, для которого цена; null, если неизвестен. */
   city: string | null;
+  /**
+   * Сколько запросов лимита занял ответ: 1, или 2, если применён город (сайт цену по городу знает и это не его город
+   * по умолчанию); 0 — ответ лимит не тратит (страница без цены).
+   */
+  cost: number;
+  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
   /** Когда загружена страница: ISO 8601, UTC. */
   checked_at: string;
   /** true — ответ из сохранённой загрузки не старше max_age. */
@@ -131,9 +168,22 @@ export interface DetailsResult {
   seller: string | null;
   /** Валюта цен размеров и предложений; null, если на странице нет цены. */
   currency: string | null;
-  /** Фото, описание, характеристики, размеры, предложения продавцов; null, если описания нет (такой ответ лимит не тратит). */
+  /**
+   * Фото, описание, бренд, артикулы, оценка, категории, характеристики, размеры, предложения продавцов. Если страница
+   * загрузилась, а описания на ней нет, — то немногое, что нашлось (категории, артикул), или null, а details_error
+   * говорит почему.
+   */
   details: Details | null;
+  /**
+   * Почему нет описания, если страница загрузилась без него: no_details (или no_price — нет ни цены, ни описания).
+   * Такой ответ лимит не тратит. null, если описание есть.
+   */
+  details_error: ErrorInfo | null;
   city: string | null;
+  /** Сколько запросов лимита занял ответ: 1; 0 — ответ лимит не тратит (описания нет). */
+  cost: number;
+  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
   checked_at: string;
   cached: boolean;
 }
@@ -153,19 +203,31 @@ export interface Product {
   seller: string | null;
   /** Откуда цена; null, если цены нет. */
   source: string | null;
-  /** null, если описания нет. */
+  /** Фото, описание, оценка, характеристики, размеры...; без описания — то немногое, что нашлось (категории, артикул), или null. */
   details: Details | null;
   /** Почему нет цены: no_price, price_not_in_text...; null, если цена есть. Нет ни цены, ни описания — ответ лимит не тратит. */
   price_error: ErrorInfo | null;
   city: string | null;
+  /**
+   * Сколько запросов лимита занял ответ: за цену 1 (2, если применён город) и 1 за описание, каждое — только если
+   * оно есть; 0 — ответ лимит не тратит (нет ни цены, ни описания).
+   */
+  cost: number;
+  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
   checked_at: string;
   cached: boolean;
 }
 
 /** Одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле `error`. */
-export interface PricesItem extends Partial<Omit<Price, "url">> {
+export interface PricesItem extends Partial<Omit<Price, "url" | "price_error" | "cost" | "warnings">> {
   url: string;
   status: "ok" | "error";
+  /** Сколько запросов лимита заняла ссылка: 1, или 2, если применён город; 0 у ссылки с ошибкой. */
+  cost: number;
+  /** Предупреждения по этой ссылке (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
+  /** Ошибка по этой ссылке, если статус error. */
   error?: ErrorInfo;
 }
 
@@ -191,8 +253,10 @@ export interface SearchResult {
   city: string | null;
   total: number | null;
   items: SearchItem[];
-  /** Сколько ответов лимита занял этот ответ. */
+  /** Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город. */
   cost: number;
+  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
   checked_at: string;
   cached: boolean;
 }
@@ -205,7 +269,10 @@ export interface CategoryResult {
   city: string | null;
   total: number | null;
   items: SearchItem[];
+  /** Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город. */
   cost: number;
+  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  warnings?: ApiWarning[];
   checked_at: string;
   cached: boolean;
 }
@@ -253,7 +320,11 @@ export interface ClientOptions {
 export interface PriceOptions {
   /** Сколько секунд сохранённый ответ считается свежим (300..604800). */
   maxAge?: number;
-  /** Ключ города, см. sites(). */
+  /**
+   * Ключ города, см. sites(). Работает только на сайтах из city_sites; на остальных ответ — без города, с
+   * предупреждением в warnings. Цена для города, отличного от города сайта по умолчанию, стоит 2 запроса.
+   * На urltoprice.com городов нет.
+   */
   city?: string;
   /** Сколько всего ждать этот вызов, мс. */
   timeoutMs?: number;
@@ -267,6 +338,10 @@ export interface ListOptions {
   page?: number;
   /** Сколько секунд сохранённая страница считается свежей (60..3600). */
   maxAge?: number;
+  /**
+   * Ключ города; работает только на сайтах из city_sites (sites()), на остальных — предупреждение в warnings.
+   * С применённым городом страница стоит вдвое больше. На urltoprice.com городов нет.
+   */
   city?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -353,8 +428,8 @@ export class PriceApiClient {
   }
 
   /**
-   * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
-   * Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: price = null,
+   * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос,
+   * или 2 за цену с применённым городом; сколько потрачено — в cost. Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: price = null,
    * price_error говорит почему, остальные поля — что нашлось; лимит такой ответ не тратит.
    * @param url ссылка на страницу товара
    * @param options город, max_age, таймаут, отмена
@@ -369,8 +444,9 @@ export class PriceApiClient {
   /**
    * Описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории, характеристики,
    * таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов. Та же загрузка
-   * страницы, что и для цены: после price() той же ссылки ответ приходит сразу. Тратит 1 запрос.
-   * Страница загрузилась, а описания на ней нет — обычный ответ с details = null, лимит не тратит.
+   * страницы, что и для цены: после price() той же ссылки ответ приходит сразу. Тратит 1 запрос (cost).
+   * Страница загрузилась, а описания на ней нет — обычный ответ: details_error говорит почему (no_details), в details —
+   * то немногое, что нашлось (категории, артикул), или null; лимит не тратит, cost = 0.
    * @throws PageError 422: страница не загрузилась или это не страница товара
    * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
    * @throws PriceApiError любая другая ошибка
@@ -380,8 +456,8 @@ export class PriceApiClient {
   }
 
   /**
-   * Цена и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену и 1 за описание,
-   * каждый — только если он есть. Если цены нет, а описание есть, price = null и price_error говорит почему.
+   * Цена и описание товара одним ответом (POST /v1/product). Тратит запросы цены (1, или 2 с применённым
+   * городом) и 1 за описание, каждое — только если оно есть; сколько потрачено — в cost. Если цены нет, а описание есть, price = null и price_error говорит почему.
    * Нет ни цены, ни описания — тоже обычный ответ: price и details null, price_error говорит почему; лимит не тратит.
    * @throws PageError 422: страница не загрузилась или это не страница товара
    * @throws PendingTimeoutError страница ещё грузилась, когда истёк таймаут
@@ -398,15 +474,19 @@ export class PriceApiClient {
       (wait) => ({ url, max_age: options.maxAge, wait, city: options.city }),
       this.deadline(options.timeoutMs), options.signal)) as Record<string, unknown>;
     // страница, что загрузилась без цены или описания, приходит как 422 с error: причина — в price_error
+    // (у описания — в details_error); такой ответ лимит не тратит и cost в нём нет
     const error = answer.error ?? null;
     delete answer.error;
-    if (path !== "/v1/details") answer.price_error = answer.price_error ?? error;
+    if (path === "/v1/details") answer.details_error = error;
+    else answer.price_error = answer.price_error ?? error;
+    answer.cost = answer.cost ?? 0;
     return answer;
   }
 
   /**
    * Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
-   * pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
+   * pending, повторяя запрос только для них. Каждая ссылка со статусом ok тратит 1 запрос (2 с применённым
+   * городом, см. cost ссылки). Каждая ссылка возвращается один раз, со статусом ok или error,
    * в порядке запроса (`url` — нормализованная ссылка).
    * @param urls ссылки на страницы товаров
    * @param options город, max_age, таймаут, отмена
@@ -424,7 +504,7 @@ export class PriceApiClient {
         const data = (await this.send("POST", "/v1/prices",
           (wait) => ({ urls: send, max_age: options.maxAge, wait, city: options.city }),
           deadline, options.signal)) as { results?: RawItem[]; retry_after?: number | null };
-        const items = data.results ?? [];
+        const items = (data.results ?? []).map((x) => (x.status === "pending" ? x : { ...x, cost: x.cost ?? 0 }));
         if (order === null) order = items;
         else {
           const done = new Map<string, RawItem>();
@@ -445,7 +525,8 @@ export class PriceApiClient {
   }
 
   /**
-   * Страница результатов поиска магазина (POST /v1/search).
+   * Страница результатов поиска магазина (POST /v1/search). Тратит 1 запрос за каждые 10 товаров страницы,
+   * вдвое больше с применённым городом (cost).
    * @param site домен магазина, например wildberries.ru
    * @param query что искать
    * @param options страница, город, max_age, таймаут
@@ -458,7 +539,8 @@ export class PriceApiClient {
   }
 
   /**
-   * Страница товаров категории магазина по её ссылке (POST /v1/category).
+   * Страница товаров категории магазина по её ссылке (POST /v1/category). Тратит 1 запрос за каждые 10 товаров
+   * страницы, вдвое больше с применённым городом (cost).
    * @param url ссылка на категорию, как в браузере
    * @param options страница, город, max_age, таймаут
    */

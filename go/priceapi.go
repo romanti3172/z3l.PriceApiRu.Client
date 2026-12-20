@@ -27,11 +27,29 @@ const MaxBatch = 100
 // DefaultBaseURL — адрес API по умолчанию; для международного сайта — https://urltoprice.com.
 const DefaultBaseURL = "https://priceapi.ru"
 
-// Spec — одна характеристика товара.
+// Spec — одна характеристика товара. Основные характеристики недвижимости и авто несут ещё постоянный
+// ключ и значение в одной единице: числом (64.3 для «64,3 м²») или кодом из короткого списка (at для «автоматическая»).
 type Spec struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
+	Name   string   `json:"name"`
+	Value  string   `json:"value"`
+	Key    *string  `json:"key"`    // area, rooms, floor, year, mileage...; nil у остальных
+	Number *float64 `json:"number"` // значение числом; nil, если оно не число или у характеристики нет ключа
+	Code   *string  `json:"code"`   // значение кодом; nil у остальных
 }
+
+// Warning — предупреждение в обычном ответе: запрос выполнен, но не совсем как просили (константы Warning*).
+type Warning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Коды предупреждений (Warning.Code).
+const (
+	// WarningCityNotSupported — параметр city для этого сайта не поддерживается: цена — та, что сайт показывает без выбора города.
+	WarningCityNotSupported = "city_not_supported"
+	// WarningCityNotAvailable — сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию.
+	WarningCityNotAvailable = "city_not_available"
+)
 
 // Table — таблица размеров или моделей со страницы товара.
 type Table struct {
@@ -103,43 +121,59 @@ type Price struct {
 	Stock    string   `json:"stock"`     // in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (константы Stock*)
 	Title    *string  `json:"title"`
 	Seller   *string  `json:"seller"` // продавец на маркетплейсе; nil на сайте самого магазина или если страница не сообщает
-	Source   string   `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision
+	Source   *string  `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision; nil, если цены нет
 	// PriceError — почему нет цены, если страница загрузилась, а цены на ней нет: no_price («цена по запросу»),
 	// price_not_in_text... Такой ответ лимит не тратит; Price = nil, остальное — что нашлось. nil, если цена есть.
 	PriceError *ErrorInfo `json:"price_error"`
 	City       *string    `json:"city"`
-	CheckedAt  *time.Time `json:"checked_at"`
-	Cached     bool       `json:"cached"`
+	// Cost — сколько запросов лимита занял ответ: 1, или 2, если применён город (сайт цену по городу знает и это не
+	// его город по умолчанию); 0 — ответ лимит не тратит (страница без цены).
+	Cost      int        `json:"cost"`
+	Warnings  []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
+	CheckedAt *time.Time `json:"checked_at"`
+	Cached    bool       `json:"cached"`
 }
 
 // DetailsResult — ответ /v1/details: описание товара из той же загрузки страницы, что и цена.
 type DetailsResult struct {
-	URL       string     `json:"url"`
-	Title     *string    `json:"title"`
-	Seller    *string    `json:"seller"`
-	Currency  *string    `json:"currency"` // валюта цен размеров и предложений; nil, если на странице нет цены
-	Details   *Details   `json:"details"`
-	City      *string    `json:"city"`
-	CheckedAt *time.Time `json:"checked_at"`
-	Cached    bool       `json:"cached"`
+	URL      string  `json:"url"`
+	Title    *string `json:"title"`
+	Seller   *string `json:"seller"`
+	Currency *string `json:"currency"` // валюта цен размеров и предложений; nil, если на странице нет цены
+	// Details — фото, описание, бренд, артикулы, оценка, характеристики, размеры, предложения. Если страница
+	// загрузилась, а описания нет, — то немногое, что нашлось (категории, артикул), или nil; причина в DetailsError.
+	Details *Details `json:"details"`
+	// DetailsError — почему нет описания: no_details (или no_price — нет ни цены, ни описания). Такой ответ лимит
+	// не тратит. nil, если описание есть.
+	DetailsError *ErrorInfo `json:"-"`
+	City         *string    `json:"city"`
+	Cost         int        `json:"cost"`     // сколько запросов лимита занял ответ: 1; 0 — описания нет, лимит не тратится
+	Warnings     []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
+	CheckedAt    *time.Time `json:"checked_at"`
+	Cached       bool       `json:"cached"`
 }
 
 // Product — ответ /v1/product: цена и описание одним ответом. Если нашлось только одно из двух, другое nil,
 // а PriceError говорит, почему нет цены.
 type Product struct {
-	URL        string     `json:"url"`
-	Price      *float64   `json:"price"`
-	OldPrice   *float64   `json:"old_price"`
-	Currency   *string    `json:"currency"`
-	Stock      string     `json:"stock"` // константы Stock*
-	Title      *string    `json:"title"`
-	Seller     *string    `json:"seller"`
-	Source     *string    `json:"source"` // nil, если цены нет
+	URL      string   `json:"url"`
+	Price    *float64 `json:"price"`
+	OldPrice *float64 `json:"old_price"`
+	Currency *string  `json:"currency"`
+	Stock    string   `json:"stock"` // константы Stock*
+	Title    *string  `json:"title"`
+	Seller   *string  `json:"seller"`
+	Source   *string  `json:"source"` // nil, если цены нет
+	// Details — описание; без него — то немногое, что нашлось (категории, артикул), или nil.
 	Details    *Details   `json:"details"`
 	PriceError *ErrorInfo `json:"price_error"` // почему нет цены (no_price...); nil, если цена есть
 	City       *string    `json:"city"`
-	CheckedAt  *time.Time `json:"checked_at"`
-	Cached     bool       `json:"cached"`
+	// Cost — сколько запросов лимита занял ответ: за цену 1 (2, если применён город) и 1 за описание, каждое —
+	// только если оно есть; 0 — нет ни цены, ни описания, лимит не тратится.
+	Cost      int        `json:"cost"`
+	Warnings  []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
+	CheckedAt *time.Time `json:"checked_at"`
+	Cached    bool       `json:"cached"`
 }
 
 // ErrorInfo — описание ошибки из ответа API.
@@ -159,8 +193,10 @@ type PricesItem struct {
 	Stock     string     `json:"stock"`
 	Title     *string    `json:"title"`
 	Seller    *string    `json:"seller"`
-	Source    string     `json:"source"`
+	Source    *string    `json:"source"` // nil, если цены нет
 	City      *string    `json:"city"`
+	Cost      int        `json:"cost"`     // сколько запросов лимита заняла ссылка: 1, или 2 с применённым городом; 0 у ошибки
+	Warnings  []Warning  `json:"warnings"` // предупреждения по этой ссылке; nil, если их нет
 	Error     *ErrorInfo `json:"error"`
 	CheckedAt *time.Time `json:"checked_at"`
 	Cached    bool       `json:"cached"`
@@ -188,7 +224,8 @@ type SearchResult struct {
 	City      *string      `json:"city"`
 	Total     *int         `json:"total"`
 	Items     []SearchItem `json:"items"`
-	Cost      int          `json:"cost"`
+	Cost      int          `json:"cost"`     // запросов лимита: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
+	Warnings  []Warning    `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt *time.Time   `json:"checked_at"`
 	Cached    bool         `json:"cached"`
 }
@@ -201,7 +238,8 @@ type CategoryResult struct {
 	City      *string      `json:"city"`
 	Total     *int         `json:"total"`
 	Items     []SearchItem `json:"items"`
-	Cost      int          `json:"cost"`
+	Cost      int          `json:"cost"`     // запросов лимита: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
+	Warnings  []Warning    `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt *time.Time   `json:"checked_at"`
 	Cached    bool         `json:"cached"`
 }
@@ -313,21 +351,26 @@ func New(apiKey string, options *Options) *Client {
 
 // PriceOptions — параметры Price и Prices.
 type PriceOptions struct {
-	MaxAge  int           // сколько секунд сохранённый ответ считается свежим (300..604800); 0 — как на сервере
-	City    string        // ключ города, см. Sites
+	MaxAge int // сколько секунд сохранённый ответ считается свежим (300..604800); 0 — как на сервере
+	// City — ключ города, см. Sites. Работает только на сайтах из Sites.CitySites; на остальных ответ — без города,
+	// с предупреждением в Warnings. Цена для города, отличного от города сайта по умолчанию, стоит 2 запроса.
+	// На urltoprice.com городов нет.
+	City    string
 	Timeout time.Duration // сколько всего ждать этот вызов; 0 — Timeout клиента
 }
 
 // ListOptions — параметры Search и Category.
 type ListOptions struct {
-	Page    int // номер страницы, 1..50
-	MaxAge  int // сколько секунд сохранённая страница считается свежей (60..3600)
+	Page   int // номер страницы, 1..50
+	MaxAge int // сколько секунд сохранённая страница считается свежей (60..3600)
+	// City — ключ города; работает только на сайтах из Sites.CitySites, на остальных — предупреждение в Warnings.
+	// С применённым городом страница стоит вдвое больше. На urltoprice.com городов нет.
 	City    string
 	Timeout time.Duration
 }
 
 // Price возвращает цену, наличие, название и продавца товара по ссылке на его страницу (POST /v1/price).
-// Тратит 1 запрос. Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ:
+// Тратит 1 запрос, или 2 за цену с применённым городом; сколько потрачено — в Cost. Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ:
 // Price = nil, PriceError говорит почему, остальное — что нашлось; лимит он не тратит. Страница, которая не
 // загрузилась или не товар (not_loaded, invalid_page, not_found...), — *Error со Status 422.
 func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Price, error) {
@@ -336,14 +379,15 @@ func (c *Client) Price(ctx context.Context, url string, opt *PriceOptions) (*Pri
 
 // Details возвращает описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории,
 // характеристики, таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов.
-// Та же загрузка страницы, что и для цены: после Price той же ссылки ответ приходит сразу. Тратит 1 запрос.
-// Страница загрузилась, а описания нет — обычный ответ с Details = nil (не тратит лимит).
+// Та же загрузка страницы, что и для цены: после Price той же ссылки ответ приходит сразу. Тратит 1 запрос (Cost).
+// Страница загрузилась, а описания нет — обычный ответ: DetailsError говорит почему (no_details), в Details —
+// то немногое, что нашлось, или nil; лимит не тратит, Cost = 0.
 func (c *Client) Details(ctx context.Context, url string, opt *PriceOptions) (*DetailsResult, error) {
 	return productPage[DetailsResult](ctx, c, "/v1/details", url, opt)
 }
 
-// Product возвращает цену и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену
-// и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть, Price = nil и PriceError
+// Product возвращает цену и описание товара одним ответом (POST /v1/product). Тратит запросы цены (1, или 2
+// с применённым городом) и 1 за описание, каждое — только если оно есть; сколько потрачено — в Cost. Если цены нет, а описание есть, Price = nil и PriceError
 // говорит почему; нет ни того, ни другого — тоже ответ: Price и Details nil, PriceError с причиной (лимит не тратит).
 func (c *Client) Product(ctx context.Context, url string, opt *PriceOptions) (*Product, error) {
 	return productPage[Product](ctx, c, "/v1/product", url, opt)
@@ -376,6 +420,8 @@ func productPage[T any](ctx context.Context, c *Client, path, url string, opt *P
 			if r.PriceError == nil {
 				r.PriceError = page.info
 			}
+		case *DetailsResult:
+			r.DetailsError = page.info
 		}
 	}
 	return &p, nil
@@ -395,7 +441,8 @@ func isProductPath(path string) bool {
 }
 
 // Prices возвращает цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется
-// ссылок в статусе pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом
+// ссылок в статусе pending, повторяя запрос только для них. Ссылка со статусом ok тратит 1 запрос (2 с применённым
+// городом, PricesItem.Cost). Каждая ссылка возвращается один раз, со статусом
 // ok или error, в порядке запроса (URL — нормализованная ссылка). При таймауте готовые — в Error.PartialResults.
 func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) ([]PricesItem, error) {
 	if opt == nil {
@@ -476,6 +523,7 @@ func (c *Client) Prices(ctx context.Context, urls []string, opt *PriceOptions) (
 }
 
 // Search возвращает страницу результатов поиска магазина (POST /v1/search); site — домен, например wildberries.ru.
+// Тратит 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом (Cost).
 func (c *Client) Search(ctx context.Context, site, query string, opt *ListOptions) (*SearchResult, error) {
 	if opt == nil {
 		opt = &ListOptions{}
@@ -491,6 +539,7 @@ func (c *Client) Search(ctx context.Context, site, query string, opt *ListOption
 }
 
 // Category возвращает страницу товаров категории магазина по её ссылке (POST /v1/category).
+// Тратит 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом (Cost).
 func (c *Client) Category(ctx context.Context, url string, opt *ListOptions) (*CategoryResult, error) {
 	if opt == nil {
 		opt = &ListOptions{}

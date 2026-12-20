@@ -2,7 +2,7 @@
 // Запуск: npm test (node --test; Node 22.18+ запускает TypeScript как есть)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PageError, PendingTimeoutError, PriceApiClient, PriceApiError, Stock } from "../src/index.ts";
+import { PageError, PendingTimeoutError, PriceApiClient, PriceApiError, Stock, WarningCode } from "../src/index.ts";
 
 const URL_ = "https://shop.example.ru/product/1";
 const PRICE = {
@@ -128,6 +128,51 @@ test("страница без описания — обычный ответ с 
   const d = await f.client().details(URL_);
   assert.equal(d.title, "Phone");
   assert.equal(d.details, null);
+  assert.equal(d.details_error?.code, "no_details");
+  assert.equal(d.cost, 0);
+});
+
+test("без описания страница может нести немногое найденное: категории, артикул", async () => {
+  const f = fake();
+  f.answers.push({ status: 422, body: { url: URL_, currency: null, title: "Phone", seller: null,
+    details: { image: null, sku: "A-1", categories: ["Phones"], specs: null, variants: null, offers: null }, city: null,
+    error: { code: "no_details", message: "No description" }, checked_at: "2026-12-20T10:00:00Z", cached: false } });
+  const d = await f.client().details(URL_);
+  assert.deepEqual(d.details?.categories, ["Phones"]);
+  assert.equal(d.details?.sku, "A-1");
+  assert.equal(d.details_error?.code, "no_details");
+  assert.equal("error" in d, false);
+});
+
+test("цена с городом: cost 2; город, которого у сайта нет, — предупреждение, а не ошибка", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { ...PRICE, city: "spb", cost: 2 } });
+  f.answers.push({ status: 200, body: { ...PRICE, cost: 1,
+    warnings: [{ code: "city_not_supported", message: "The city parameter is not supported for shop.example.ru" }] } });
+  const spb = await f.client().price(URL_, { city: "spb" });
+  const other = await f.client().price(URL_, { city: "spb" });
+  assert.equal(spb.cost, 2);
+  assert.equal(spb.warnings, undefined);
+  assert.equal(other.cost, 1);
+  assert.equal(other.warnings?.length, 1);
+  assert.equal(other.warnings?.[0].code, WarningCode.CityNotSupported);
+});
+
+test("характеристики с постоянным ключом несут значение числом или кодом", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { url: URL_, currency: "RUB", title: "Car", seller: null, city: null, cost: 1,
+    checked_at: "2026-12-20T10:00:00Z", cached: false,
+    details: { specs: [
+      { name: "Пробег", value: "64 300 км", key: "mileage", number: 64300 },
+      { name: "Коробка", value: "автоматическая", key: "transmission", code: "at" },
+      { name: "Цвет", value: "белый" }] } } });
+  const d = await f.client().details(URL_);
+  const specs = d.details!.specs!;
+  assert.deepEqual([specs[0].key, specs[0].number], ["mileage", 64300]);
+  assert.deepEqual([specs[1].key, specs[1].code], ["transmission", "at"]);
+  assert.equal(specs[2].key, undefined);
+  assert.equal(d.details_error, null);
+  assert.equal(d.cost, 1);
 });
 
 test("ни цены, ни описания — обычный ответ product с price_error из error", async () => {
@@ -182,7 +227,7 @@ test("лимит в минуту, ошибка сервера и сетевой 
 test("пакет: повторяются только ссылки в pending, порядок сохраняется", async () => {
   const f = fake();
   f.answers.push({ status: 200, body: { results: [
-    { url: "https://a.ru/1", status: "ok", price: 100 },
+    { url: "https://a.ru/1", status: "ok", price: 100, cost: 1, warnings: [{ code: "city_not_available", message: "m" }] },
     { url: "https://b.ru/2", status: "pending" },
     { url: "https://c.ru/3", status: "error", error: { code: "not_loaded", message: "m" } },
   ], pending: 1, retry_after: 10 } });
@@ -193,6 +238,10 @@ test("пакет: повторяются только ссылки в pending, �
   assert.deepEqual(items.map((x) => x.url), ["https://a.ru/1", "https://b.ru/2", "https://c.ru/3"]);
   assert.deepEqual(items.map((x) => x.status), ["ok", "ok", "error"]);
   assert.equal(items[1].price, 200);
+  assert.equal(items[0].cost, 1);
+  assert.equal(items[0].warnings?.[0].code, WarningCode.CityNotAvailable);
+  assert.equal(items[2].cost, 0);
+  assert.equal("price_error" in items[0], false);
   assert.equal(items[2].error?.code, "not_loaded");
   assert.deepEqual(f.pauses, [10000]);
   assert.deepEqual(f.requests[1].body.urls, ["https://b.ru/2"]);
@@ -219,10 +268,13 @@ test("пакет отправляется частями по 100", async () => 
 test("поиск ждёт pending", async () => {
   const f = fake();
   f.answers.push({ status: 202, body: { site: "wildberries.ru", query: "ноутбук", page: 1, status: "pending", retry_after: 5 }, retryAfter: 5 });
-  f.answers.push({ status: 200, body: { site: "wildberries.ru", query: "ноутбук", page: 1, total: 1000, cost: 1, cached: false,
+  f.answers.push({ status: 200, body: { site: "wildberries.ru", query: "ноутбук", page: 1, total: 1000, cost: 2, cached: false,
+    warnings: [{ code: "city_not_available", message: "m" }],
     items: [{ url: "https://www.wildberries.ru/catalog/1/detail.aspx", title: "Laptop", price: 50000 }] } });
   const result = await f.client().search("wildberries.ru", "ноутбук");
   assert.equal(result.total, 1000);
+  assert.equal(result.cost, 2);
+  assert.equal(result.warnings?.[0].code, WarningCode.CityNotAvailable);
   assert.equal(result.items[0].price, 50000);
   assert.equal(f.requests.length, 2);
 });

@@ -51,6 +51,7 @@ func main() {
 	if p.Seller != nil {
 		fmt.Println("продавец:", *p.Seller)
 	}
+	fmt.Println("потрачено запросов:", p.Cost) // 1, или 2 за цену с применённым городом; 0 — без цены
 	if p.Stock == priceapi.StockInStock {
 		fmt.Println("можно купить")
 	}
@@ -59,18 +60,23 @@ func main() {
 
 Поля, которые API может вернуть как `null`, — указатели. `Stock` — одно из `in_stock`, `on_order` (под заказ),
 `in_transit` (в пути), `offline_only` (только в магазинах сети), `out_of_stock`, `unknown`; константы `Stock*`.
+`Cost` — сколько запросов лимита занял ответ. `Warnings` — предупреждения обычного ответа (например, город
+к сайту не применить: `WarningCityNotSupported`, `WarningCityNotAvailable`); `nil`, если их нет.
 
 ## Описание товара
 
 `Details` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
 с ценой и наличием, предложения других продавцов. `Product` — цена и описание одним ответом.
 Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
-Цена и описание тратят по 1 запросу. Страница без описания — обычный ответ с `Details == nil`, бесплатно;
-в `Product` без цены — `Price == nil` и `PriceError` с причиной.
+Цена тратит 1 запрос (2 с применённым городом), описание — 1; `Product` — цену и ещё 1 за описание, если оно есть.
+Сколько потрачено — в `Cost`. Страница без описания — обычный ответ: `DetailsError` с причиной (`no_details`),
+в `Details` — то немногое, что нашлось (категории, артикул), или `nil`; бесплатно. В `Product` без цены —
+`Price == nil` и `PriceError` с причиной. У характеристик недвижимости и авто есть ещё `Key` (area, year, mileage...)
+и значение числом (`Number`) или кодом (`Code`).
 
 ```go
 d, err := api.Details(ctx, url, nil)
-if err == nil && d.Details != nil {
+if err == nil && d.DetailsError == nil {
 	for _, v := range d.Details.Variants { // поля-указатели могут быть nil; цены — в валюте d.Currency
 		if v.Size != nil && v.Price != nil {
 			fmt.Println(*v.Size, *v.Price, v.Stock)
@@ -92,13 +98,14 @@ if err == nil && both.Price == nil {
 ## Много ссылок
 
 Список любой длины: клиент делит его на части по 100. Запрос повторяется только для ссылок
-в статусе pending, пока все не будут готовы.
+в статусе pending, пока все не будут готовы. Каждая ссылка со статусом ok тратит 1 запрос (2 с применённым
+городом, `it.Cost`).
 
 ```go
 items, err := api.Prices(ctx, []string{"https://...", "https://..."}, nil)
 for _, it := range items {
-	if it.Status == "ok" {
-		fmt.Println(it.URL, *it.Price)
+	if it.Status == "ok" && it.Price != nil { // ok без цены — товара нет в наличии
+		fmt.Println(it.URL, *it.Price, it.Cost)
 	} else {
 		fmt.Println(it.URL, it.Error.Code)
 	}
@@ -117,7 +124,11 @@ account, err := api.Account(ctx) // account.RequestsLeft
 sites, err := api.Sites(ctx)
 ```
 
-Город: `&priceapi.PriceOptions{City: "spb"}`.
+Поиск и категория тратят 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом (`Cost`).
+
+Город: `&priceapi.PriceOptions{City: "spb"}` (у поиска и категорий — `ListOptions.City`). Он работает только
+на сайтах из `sites.CitySites`; на остальных ответ приходит без города, с предупреждением в `Warnings`.
+Цена для города, отличного от города сайта по умолчанию, стоит 2 запроса. На urltoprice.com городов нет.
 
 ## Настройки
 

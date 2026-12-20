@@ -181,6 +181,71 @@ public class PriceApiClientTests
 
         Assert.Equal("Phone", d.Title);
         Assert.Null(d.Details);
+        Assert.Equal("no_details", d.DetailsError!.Code);
+        Assert.Equal(0, d.Cost);
+    }
+
+    /// <summary>Без описания страница может нести немногое найденное: категории, оценку.</summary>
+    [Fact]
+    public async Task Details_no_details_keeps_what_was_found()
+    {
+        fake.Answers.Enqueue((422, """
+            {"url":"https://shop.example.ru/product/1","currency":null,"title":"Phone","seller":null,
+             "details":{"image":null,"sku":"A-1","categories":["Phones"],"specs":null,"variants":null,"offers":null},
+             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var d = await Client().GetDetailsAsync(Url);
+
+        Assert.Equal(new[] { "Phones" }, d.Details!.Categories);
+        Assert.Equal("A-1", d.Details.Sku);
+        Assert.Equal("no_details", d.DetailsError!.Code);
+    }
+
+    /// <summary>Цена с городом: cost 2; город, которого у сайта нет, — предупреждение, а не ошибка.</summary>
+    [Fact]
+    public async Task Price_reads_cost_and_warnings()
+    {
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","price":100,"old_price":null,"currency":"RUB","stock":"in_stock","title":"Phone",
+             "seller":null,"source":"site","city":"spb","cost":2,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","price":100,"old_price":null,"currency":"RUB","stock":"in_stock","title":"Phone",
+             "seller":null,"source":"site","city":null,"cost":1,
+             "warnings":[{"code":"city_not_supported","message":"The city parameter is not supported for shop.example.ru"}],
+             "checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var spb = await Client().GetPriceAsync(Url, new PriceOptions { City = "spb" });
+        var other = await Client().GetPriceAsync(Url, new PriceOptions { City = "spb" });
+
+        Assert.Equal(2, spb.Cost);
+        Assert.Null(spb.Warnings);
+        Assert.Equal(1, other.Cost);
+        Assert.Equal(WarningCodes.CityNotSupported, Assert.Single(other.Warnings!).Code);
+    }
+
+    /// <summary>Характеристики с постоянным ключом несут значение числом или кодом.</summary>
+    [Fact]
+    public async Task Details_specs_read_key_number_and_code()
+    {
+        fake.Answers.Enqueue((200, """
+            {"url":"https://shop.example.ru/product/1","currency":"RUB","title":"Car","seller":null,
+             "details":{"specs":[{"name":"Пробег","value":"64 300 км","key":"mileage","number":64300},
+                                 {"name":"Коробка","value":"автоматическая","key":"transmission","code":"at"},
+                                 {"name":"Цвет","value":"белый"}]},
+             "city":null,"cost":1,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+            """, null));
+
+        var d = await Client().GetDetailsAsync(Url);
+
+        var specs = d.Details!.Specs!;
+        Assert.Equal(("mileage", 64300m), (specs[0].Key, specs[0].Number!.Value));
+        Assert.Equal(("transmission", "at"), (specs[1].Key, specs[1].Code));
+        Assert.Null(specs[2].Key);
+        Assert.Null(d.DetailsError);
+        Assert.Equal(1, d.Cost);
     }
 
     /// <summary>Ни цены, ни описания — обычный ответ /v1/product с PriceError из error.</summary>
@@ -278,7 +343,8 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((200, """
             {"results":[
-              {"url":"https://a.ru/1","status":"ok","price":100,"currency":"RUB","stock":"in_stock","cached":true},
+              {"url":"https://a.ru/1","status":"ok","price":100,"currency":"RUB","stock":"in_stock","cost":1,
+               "warnings":[{"code":"city_not_available","message":"m"}],"cached":true},
               {"url":"https://b.ru/2","status":"pending"},
               {"url":"https://c.ru/3","status":"error","error":{"code":"not_loaded","message":"m"}}],
              "pending":1,"message":"repeat","retry_after":10}
@@ -292,6 +358,9 @@ public class PriceApiClientTests
         Assert.Equal(new[] { "https://a.ru/1", "https://b.ru/2", "https://c.ru/3" }, items.Select(x => x.Url));
         Assert.Equal(new[] { "ok", "ok", "error" }, items.Select(x => x.Status));
         Assert.Equal(200m, items[1].Price);
+        Assert.Equal(1, items[0].Cost);
+        Assert.Equal(WarningCodes.CityNotAvailable, Assert.Single(items[0].Warnings!).Code);
+        Assert.Equal(0, items[2].Cost);
         Assert.Equal("not_loaded", items[2].Error!.Code);
         Assert.Equal(new[] { TimeSpan.FromSeconds(10) }, pauses);
         using var second = JsonDocument.Parse(fake.Requests[1].Body!);
@@ -335,11 +404,13 @@ public class PriceApiClientTests
         fake.Answers.Enqueue((200, """
             {"site":"wildberries.ru","query":"ноутбук","page":1,"city":null,"total":1000,
              "items":[{"url":"https://www.wildberries.ru/catalog/1/detail.aspx","title":"Laptop","price":50000,"currency":"RUB","rating":4.8,"reviews":12}],
-             "cost":1,"checked_at":"2026-12-19T00:00:00Z","cached":false}
+             "cost":2,"warnings":[{"code":"city_not_available","message":"m"}],"checked_at":"2026-12-19T00:00:00Z","cached":false}
             """, null));
 
         var result = await Client().SearchAsync("wildberries.ru", "ноутбук");
 
+        Assert.Equal(2, result.Cost);
+        Assert.Equal(WarningCodes.CityNotAvailable, Assert.Single(result.Warnings!).Code);
         Assert.Equal(1000, result.Total);
         Assert.Equal(50000m, Assert.Single(result.Items).Price);
         Assert.Equal(2, fake.Requests.Count);

@@ -31,6 +31,8 @@ __all__ = [
     "Offer",
     "PricesItem",
     "ErrorInfo",
+    "ApiWarning",
+    "WarningCode",
     "SearchItem",
     "SearchResult",
     "CategoryResult",
@@ -67,6 +69,9 @@ class Spec:
 
     name: str = ""
     value: str = ""
+    key: Optional[str] = None  # постоянный ключ основной характеристики недвижимости и авто (area, rooms, floor, year, mileage...); None у остальных
+    number: Optional[float] = None  # значение числом в одной единице: 64.3 для «64,3 м²»; None, если не число или нет ключа
+    code: Optional[str] = None  # значение кодом из короткого списка: at для «автоматическая»; None у остальных
 
 
 @dataclass
@@ -76,6 +81,29 @@ class Table:
     title: Optional[str] = None
     columns: Optional[List[str]] = None
     rows: Optional[List[List[str]]] = None
+
+
+@dataclass
+class ApiWarning:
+    """Предупреждение в обычном ответе: запрос выполнен, но не совсем как просили. Коды — в :class:`WarningCode`."""
+
+    code: str = ""  # city_not_supported, city_not_available
+    message: Optional[str] = None
+
+
+class WarningCode:
+    """Коды предупреждений (``ApiWarning.code``)."""
+
+    # параметр city для этого сайта не поддерживается: цена — та, что сайт показывает без выбора города
+    CITY_NOT_SUPPORTED = "city_not_supported"
+    # сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию
+    CITY_NOT_AVAILABLE = "city_not_available"
+
+
+def _warnings(data: dict) -> Optional[List[ApiWarning]]:
+    """Предупреждения из ответа; None, если их нет."""
+    items = data.get("warnings")
+    return [_build(ApiWarning, w) for w in items] if items else None
 
 
 class Stock:
@@ -168,6 +196,11 @@ class Price:
     # Такой ответ лимит не тратит: price None, остальные поля — что нашлось на странице. None, если цена есть.
     price_error: Optional["ErrorInfo"] = None
     city: Optional[str] = None  # город, для которого цена
+    # сколько запросов лимита занял ответ: 1, или 2, если применён город (сайт цену по городу знает и это не его
+    # город по умолчанию); 0 — ответ лимит не тратит (страница без цены)
+    cost: int = 0
+    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
+    warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None  # когда загружена страница, ISO 8601, UTC
     cached: bool = False  # ответ из сохранённой загрузки
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)  # исходный JSON
@@ -177,6 +210,7 @@ class Price:
         """Создаёт Price из объекта JSON."""
         p = _build(cls, data)
         p.price_error = _build(ErrorInfo, data.get("price_error"))
+        p.warnings = _warnings(data)
         return p
 
 
@@ -197,10 +231,17 @@ class DetailsResult:
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе
     currency: Optional[str] = None  # валюта цен размеров и предложений; None, если на странице нет цены
-    # фото, описание, характеристики, размеры, предложения продавцов; None, если страница загрузилась,
-    # а описания на ней нет (такой ответ лимит не тратит)
+    # фото, описание, бренд, артикулы, оценка, категории, характеристики, размеры, предложения продавцов.
+    # Если страница загрузилась, а описания на ней нет, — то немногое, что нашлось (категории, артикул), или None,
+    # а details_error говорит почему
     details: Optional[Details] = None
+    # почему нет описания, если страница загрузилась без него: no_details (или no_price — нет ни цены, ни описания).
+    # Такой ответ лимит не тратит. None, если описание есть.
+    details_error: Optional[ErrorInfo] = None
     city: Optional[str] = None
+    cost: int = 0  # сколько запросов лимита занял ответ: 1; 0 — ответ лимит не тратит (описания нет)
+    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
+    warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
     cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -210,6 +251,8 @@ class DetailsResult:
         """Создаёт DetailsResult из объекта JSON."""
         d = _build(cls, data)
         d.details = Details.from_json(data.get("details"))
+        d.details_error = _build(ErrorInfo, data.get("error"))
+        d.warnings = _warnings(data)
         return d
 
 
@@ -228,10 +271,16 @@ class Product:
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе
     source: Optional[str] = None  # откуда цена; None, если цены нет
-    details: Optional[Details] = None  # None, если описания нет
+    # фото, описание, оценка, характеристики, размеры...; без описания — то немногое, что нашлось (категории, артикул), или None
+    details: Optional[Details] = None
     # почему нет цены: no_price, price_not_in_text...; нет ни цены, ни описания — ответ лимит не тратит
     price_error: Optional[ErrorInfo] = None
     city: Optional[str] = None
+    # сколько запросов лимита занял ответ: за цену 1 (2, если применён город) и 1 за описание, каждое — только если
+    # оно есть; 0 — ответ лимит не тратит (нет ни цены, ни описания)
+    cost: int = 0
+    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
+    warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
     cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -242,6 +291,7 @@ class Product:
         p = _build(cls, data)
         p.details = Details.from_json(data.get("details"))
         p.price_error = _build(ErrorInfo, data.get("price_error"))
+        p.warnings = _warnings(data)
         return p
 
 
@@ -259,6 +309,8 @@ class PricesItem:
     seller: Optional[str] = None
     source: Optional[str] = None
     city: Optional[str] = None
+    cost: int = 0  # сколько запросов лимита заняла ссылка: 1, или 2, если применён город; 0 у ссылки с ошибкой
+    warnings: Optional[List[ApiWarning]] = None  # предупреждения по этой ссылке (city_not_supported, city_not_available)
     error: Optional[ErrorInfo] = None
     checked_at: Optional[str] = None
     cached: bool = False
@@ -274,6 +326,7 @@ class PricesItem:
         """Создаёт PricesItem из объекта JSON."""
         p = _build(cls, data)
         p.error = _build(ErrorInfo, data.get("error"))
+        p.warnings = _warnings(data)
         return p
 
 
@@ -303,7 +356,9 @@ class SearchResult:
     city: Optional[str] = None
     total: Optional[int] = None  # сколько всего товаров нашёл сайт
     items: List[SearchItem] = field(default_factory=list)
-    cost: int = 0  # сколько ответов лимита занял ответ
+    cost: int = 0  # сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
+    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
+    warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
     cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -313,6 +368,7 @@ class SearchResult:
         """Создаёт SearchResult из объекта JSON."""
         r = _build(cls, data)
         r.items = [_build(SearchItem, i) for i in data.get("items") or []]
+        r.warnings = _warnings(data)
         return r
 
 
@@ -326,7 +382,8 @@ class CategoryResult:
     city: Optional[str] = None
     total: Optional[int] = None  # сколько товаров в категории
     items: List[SearchItem] = field(default_factory=list)
-    cost: int = 0
+    cost: int = 0  # 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом
+    warnings: Optional[List[ApiWarning]] = None  # предупреждения (city_not_supported, city_not_available); None, если их нет
     checked_at: Optional[str] = None
     cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -336,6 +393,7 @@ class CategoryResult:
         """Создаёт CategoryResult из объекта JSON."""
         r = _build(cls, data)
         r.items = [_build(SearchItem, i) for i in data.get("items") or []]
+        r.warnings = _warnings(data)
         return r
 
 
@@ -475,14 +533,17 @@ class PriceApiClient:
     # ---- методы API
 
     def price(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Price:
-        """Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
+        """Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price).
+
+        Тратит 1 запрос, или 2 за цену с применённым городом; сколько потрачено — в ``cost``.
 
         Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: ``price`` None,
         ``price_error`` говорит почему, остальные поля — что нашлось; лимит такой ответ не тратит.
 
         :param url: ссылка на страницу товара
         :param max_age: сколько секунд сохранённый ответ считается свежим (300..604800)
-        :param city: ключ города, см. :meth:`sites`
+        :param city: ключ города, см. :meth:`sites`. Работает только на сайтах из ``Sites.city_sites``; на остальных
+            ответ — без города, с предупреждением в ``warnings``. На urltoprice.com городов нет.
         :param timeout: сколько всего ждать, секунд; по умолчанию — таймаут клиента
         :raises PageError: 422, страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...)
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
@@ -495,13 +556,14 @@ class PriceApiClient:
         return price
 
     def details(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> DetailsResult:
-        """Описание товара по ссылке (POST /v1/details). Тратит 1 запрос.
+        """Описание товара по ссылке (POST /v1/details). Тратит 1 запрос (``cost``).
 
         Фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета с ценой
         и наличием, предложения других продавцов. Та же загрузка страницы, что и для цены: после :meth:`price`
         той же ссылки ответ приходит сразу.
 
-        Страница загрузилась, а описания на ней нет — обычный ответ с ``details`` None, лимит не тратит.
+        Страница загрузилась, а описания на ней нет — обычный ответ: ``details_error`` говорит почему (no_details),
+        в ``details`` — то немногое, что нашлось (категории, артикул), или None; лимит не тратит, ``cost`` 0.
 
         :raises PageError: 422, страница не загрузилась или это не страница товара
         :raises PendingTimeout: страница ещё грузилась, когда истёк таймаут
@@ -512,7 +574,8 @@ class PriceApiClient:
     def product(self, url: str, *, max_age: Optional[int] = None, city: Optional[str] = None, timeout: Optional[float] = None) -> Product:
         """Цена и описание товара одним ответом (POST /v1/product).
 
-        Тратит 1 запрос за цену и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть,
+        Тратит запросы цены (1, или 2 с применённым городом) и 1 за описание, каждое — только если оно есть;
+        сколько потрачено — в ``cost``. Если цены нет, а описание есть,
         ``price`` равно None, а ``price_error`` говорит почему.
 
         Нет ни цены, ни описания — тоже обычный ответ: ``price`` и ``details`` None, ``price_error`` говорит
@@ -539,6 +602,7 @@ class PriceApiClient:
 
         Ждёт, пока не останется ссылок в статусе pending, повторяя запрос только для них. Каждая ссылка
         возвращается один раз, со статусом "ok" или "error", в порядке запроса (``url`` — нормализованная ссылка).
+        Каждая ссылка со статусом "ok" тратит 1 запрос (2 с применённым городом, ``cost``).
 
         :raises PendingTimeout: часть страниц ещё грузилась; готовые ссылки — в ``partial_results``
         """
@@ -574,9 +638,13 @@ class PriceApiClient:
                max_age: Optional[int] = None, timeout: Optional[float] = None) -> SearchResult:
         """Страница результатов поиска магазина (POST /v1/search).
 
+        Тратит 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом (``cost``).
+
         :param site: домен магазина, например "wildberries.ru"
         :param query: что искать
         :param page: номер страницы, 1..50
+        :param city: ключ города; работает только на сайтах из ``Sites.city_sites``, на остальных — предупреждение
+            в ``warnings``. На urltoprice.com городов нет.
         """
         if not site or not query:
             raise ValueError("Нужны сайт и текст запроса")
@@ -588,8 +656,12 @@ class PriceApiClient:
                  max_age: Optional[int] = None, timeout: Optional[float] = None) -> CategoryResult:
         """Страница товаров категории магазина по её ссылке (POST /v1/category).
 
+        Тратит 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом (``cost``).
+
         :param url: ссылка на категорию, как в браузере
         :param page: номер страницы, 1..50
+        :param city: ключ города; работает только на сайтах из ``Sites.city_sites``, на остальных — предупреждение
+            в ``warnings``. На urltoprice.com городов нет.
         """
         if not url:
             raise ValueError("Нужна ссылка")

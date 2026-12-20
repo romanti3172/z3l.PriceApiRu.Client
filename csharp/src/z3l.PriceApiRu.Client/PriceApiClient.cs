@@ -70,8 +70,8 @@ public sealed class PriceApiClient : IDisposable
     }
 
     /// <summary>
-    /// Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
-    /// Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: Price = null, PriceError
+    /// Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос,
+    /// или 2 за цену с применённым городом; сколько потрачено — в <see cref="PriceResult.Cost"/>. Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: Price = null, PriceError
     /// говорит почему, остальные поля — что нашлось; лимит такой ответ не тратит.
     /// </summary>
     /// <param name="url">Ссылка на страницу товара.</param>
@@ -86,12 +86,16 @@ public sealed class PriceApiClient : IDisposable
     /// <summary>
     /// Описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории, характеристики,
     /// таблицы размеров, размеры и цвета с ценой и наличием, предложения других продавцов. Та же загрузка страницы,
-    /// что и для цены: после <see cref="GetPriceAsync"/> той же ссылки ответ приходит сразу. Тратит 1 запрос.
+    /// что и для цены: после <see cref="GetPriceAsync"/> той же ссылки ответ приходит сразу. Тратит 1 запрос
+    /// (<see cref="DetailsResult.Cost"/>).
     /// </summary>
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>
-    /// <remarks>Страница загрузилась, а описания на ней нет — обычный ответ с Details = null, лимит не тратит.</remarks>
+    /// <remarks>
+    /// Страница загрузилась, а описания на ней нет — обычный ответ: DetailsError говорит почему (no_details), в Details —
+    /// то немногое, что нашлось (категории, артикул), или null; лимит не тратит, Cost = 0.
+    /// </remarks>
     /// <exception cref="PriceApiPageException">422: страница не загрузилась или это не страница товара.</exception>
     /// <exception cref="PriceApiTimeoutException">Страница ещё грузилась, когда истёк таймаут.</exception>
     /// <exception cref="PriceApiException">Любая другая ошибка.</exception>
@@ -99,8 +103,8 @@ public sealed class PriceApiClient : IDisposable
         GetProductPageAsync<DetailsResult>("/v1/details", url, options, cancellationToken);
 
     /// <summary>
-    /// Цена и описание товара одним ответом (POST /v1/product). Тратит 1 запрос за цену и 1 за описание,
-    /// каждый — только если он есть. Если цены нет, а описание есть, Price = null и PriceError говорит почему.
+    /// Цена и описание товара одним ответом (POST /v1/product). Тратит запросы цены (1, или 2 с применённым
+    /// городом) и 1 за описание, каждое — только если оно есть; сколько потрачено — в <see cref="ProductResult.Cost"/>. Если цены нет, а описание есть, Price = null и PriceError говорит почему.
     /// </summary>
     /// <param name="url">Ссылка на страницу товара.</param>
     /// <param name="options">Город, max_age, таймаут.</param>
@@ -122,18 +126,20 @@ public sealed class PriceApiClient : IDisposable
             deadline, cancellationToken).ConfigureAwait(false);
         var result = Parse<T>(body);
         // a page read without a price (or a description) comes as 422 with what was found: an answer all the same, the
-        // reason in price_error
+        // reason in price_error (in DetailsError for the description)
         if (ReadError(body) is { } error)
         {
             if (result is PriceResult price) price.PriceError ??= error;
             else if (result is ProductResult product) product.PriceError ??= error;
+            else if (result is DetailsResult details) details.DetailsError = error;
         }
         return result;
     }
 
     /// <summary>
     /// Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
-    /// pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
+    /// pending, повторяя запрос только для них. Каждая ссылка со статусом ok тратит 1 запрос (2 с применённым городом,
+    /// <see cref="PricesItem.Cost"/>). Каждая ссылка возвращается один раз, со статусом ok или error,
     /// в порядке запроса (одинаковые ссылки — один раз; <see cref="PricesItem.Url"/> — нормализованная ссылка).
     /// </summary>
     /// <param name="urls">Ссылки на страницы товаров.</param>
@@ -179,7 +185,10 @@ public sealed class PriceApiClient : IDisposable
         return all;
     }
 
-    /// <summary>Страница результатов поиска магазина (POST /v1/search).</summary>
+    /// <summary>
+    /// Страница результатов поиска магазина (POST /v1/search). Тратит 1 запрос за каждые 10 товаров страницы,
+    /// вдвое больше с применённым городом (<see cref="SearchResult.Cost"/>).
+    /// </summary>
     /// <param name="site">Домен магазина, например wildberries.ru.</param>
     /// <param name="query">Что искать.</param>
     /// <param name="options">Страница, город, max_age, таймаут.</param>
@@ -194,7 +203,10 @@ public sealed class PriceApiClient : IDisposable
         return Parse<SearchResult>(body);
     }
 
-    /// <summary>Страница товаров категории магазина по её ссылке (POST /v1/category).</summary>
+    /// <summary>
+    /// Страница товаров категории магазина по её ссылке (POST /v1/category). Тратит 1 запрос за каждые 10 товаров
+    /// страницы, вдвое больше с применённым городом (<see cref="CategoryResult.Cost"/>).
+    /// </summary>
     /// <param name="categoryUrl">Ссылка на категорию, как в браузере.</param>
     /// <param name="options">Страница, город, max_age, таймаут.</param>
     /// <param name="cancellationToken">Отмена.</param>

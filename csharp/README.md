@@ -55,7 +55,9 @@ catch (PriceApiException e)
 `GetDetailsAsync` — фото, текст, бренд, артикулы, категории, характеристики, таблицы размеров, размеры и цвета
 с ценой и наличием, предложения других продавцов. `GetProductAsync` — цена и описание одним ответом.
 Все три метода берут одну и ту же загрузку страницы: после цены описание той же ссылки приходит сразу.
-Цена и описание тратят по 1 запросу; страница без описания — обычный ответ с `Details = null`, бесплатно.
+Цена тратит 1 запрос (2 — с применённым городом), описание — 1, сколько ушло — в `Cost`. Страница без описания —
+обычный ответ: причина в `DetailsError` (`no_details`), в `Details` — то немногое, что нашлось (категории, артикул),
+или null; бесплатно, `Cost = 0`.
 
 ```csharp
 var d = await api.GetDetailsAsync(url);
@@ -92,7 +94,18 @@ var account = await api.GetAccountAsync();   // account.RequestsLeft
 var sites = await api.GetSitesAsync();        // где работают поиск и категории, ключи городов
 ```
 
-Город (на сайтах, где цена от него зависит): `new PriceOptions { City = "spb" }`.
+Поиск и категория тратят 1 запрос за каждые 10 товаров страницы, вдвое больше с городом (`found.Cost`).
+
+Город: `new PriceOptions { City = "spb" }` (для поиска и категорий — `ListOptions`). Он работает только на сайтах
+из `sites.CitySites`; на остальных ответ обычный, без города, с предупреждением в `Warnings`
+(`WarningCodes.CityNotSupported` или `CityNotAvailable`). Цена с применённым городом стоит 2 запроса.
+На urltoprice.com городов нет.
+
+```csharp
+var p = await api.GetPriceAsync(url, new PriceOptions { City = "spb" });
+foreach (var w in p.Warnings ?? new()) Console.WriteLine($"{w.Code}: {w.Message}");
+Console.WriteLine($"Потрачено запросов: {p.Cost}");
+```
 
 ## Настройки
 

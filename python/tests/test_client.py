@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from priceapiru import PageError, PendingTimeout, PriceApiClient, PriceApiError, Stock  # noqa: E402
+from priceapiru import PageError, PendingTimeout, PriceApiClient, PriceApiError, Stock, WarningCode  # noqa: E402
 
 URL = "https://shop.example.ru/product/1"
 PRICE = {
@@ -155,6 +155,44 @@ class ClientTests(unittest.TestCase):
         d = self.fake.client().details(URL)
         self.assertEqual(d.title, "Phone")
         self.assertIsNone(d.details)
+        self.assertEqual(d.details_error.code, "no_details")
+        self.assertEqual(d.cost, 0)
+
+    def test_details_no_details_keeps_what_was_found(self):
+        """Без описания страница может нести немногое найденное: категории, артикул."""
+        self.fake.add(422, {"url": URL, "currency": None, "title": "Phone", "seller": None,
+                            "details": {"image": None, "sku": "A-1", "categories": ["Phones"], "specs": None, "variants": None, "offers": None},
+                            "city": None, "error": {"code": "no_details", "message": "No description"}, "cached": False})
+        d = self.fake.client().details(URL)
+        self.assertEqual(d.details.categories, ["Phones"])
+        self.assertEqual(d.details.sku, "A-1")
+        self.assertEqual(d.details_error.code, "no_details")
+
+    def test_price_reads_cost_and_warnings(self):
+        """Цена с городом: cost 2; город, которого у сайта нет, — предупреждение, а не ошибка."""
+        self.fake.add(200, dict(PRICE, city="spb", cost=2))
+        self.fake.add(200, dict(PRICE, cost=1, warnings=[
+            {"code": "city_not_supported", "message": "The city parameter is not supported for shop.example.ru"}]))
+        spb = self.fake.client().price(URL, city="spb")
+        other = self.fake.client().price(URL, city="spb")
+        self.assertEqual(spb.cost, 2)
+        self.assertIsNone(spb.warnings)
+        self.assertEqual(other.cost, 1)
+        self.assertEqual([w.code for w in other.warnings], [WarningCode.CITY_NOT_SUPPORTED])
+
+    def test_details_specs_read_key_number_and_code(self):
+        """Характеристики с постоянным ключом несут значение числом или кодом."""
+        self.fake.add(200, {"url": URL, "currency": "RUB", "title": "Car", "seller": None, "city": None, "cost": 1, "cached": False,
+                            "details": {"specs": [{"name": "Пробег", "value": "64 300 км", "key": "mileage", "number": 64300},
+                                                  {"name": "Коробка", "value": "автоматическая", "key": "transmission", "code": "at"},
+                                                  {"name": "Цвет", "value": "белый"}]}})
+        d = self.fake.client().details(URL)
+        specs = d.details.specs
+        self.assertEqual((specs[0].key, specs[0].number), ("mileage", 64300))
+        self.assertEqual((specs[1].key, specs[1].code), ("transmission", "at"))
+        self.assertIsNone(specs[2].key)
+        self.assertIsNone(d.details_error)
+        self.assertEqual(d.cost, 1)
 
     def test_product_without_price_and_details_is_an_answer(self):
         """Ни цены, ни описания — обычный ответ product с price_error из error."""
@@ -218,7 +256,8 @@ class ClientTests(unittest.TestCase):
     def test_prices_repeat_only_the_pending_urls_and_keep_the_order(self):
         """Пакет: повторяются только ссылки в pending, порядок сохраняется."""
         self.fake.add(200, {"results": [
-            {"url": "https://a.ru/1", "status": "ok", "price": 100, "currency": "RUB"},
+            {"url": "https://a.ru/1", "status": "ok", "price": 100, "currency": "RUB", "cost": 1,
+             "warnings": [{"code": "city_not_available", "message": "m"}]},
             {"url": "https://b.ru/2", "status": "pending"},
             {"url": "https://c.ru/3", "status": "error", "error": {"code": "not_loaded", "message": "m"}},
         ], "pending": 1, "retry_after": 10})
@@ -229,6 +268,9 @@ class ClientTests(unittest.TestCase):
         self.assertEqual([x.url for x in items], ["https://a.ru/1", "https://b.ru/2", "https://c.ru/3"])
         self.assertEqual([x.status for x in items], ["ok", "ok", "error"])
         self.assertEqual(items[1].price, 200)
+        self.assertEqual(items[0].cost, 1)
+        self.assertEqual([w.code for w in items[0].warnings], [WarningCode.CITY_NOT_AVAILABLE])
+        self.assertEqual(items[2].cost, 0)
         self.assertEqual(items[2].error.code, "not_loaded")
         self.assertEqual(self.fake.pauses, [10])
         self.assertEqual(self.fake.requests[1][3]["urls"], ["https://b.ru/2"])
@@ -254,11 +296,14 @@ class ClientTests(unittest.TestCase):
     def test_search_waits_for_pending(self):
         """Поиск ждёт pending."""
         self.fake.add(202, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
-        self.fake.add(200, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 1, "cached": False,
+        self.fake.add(200, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2, "cached": False,
+                            "warnings": [{"code": "city_not_available", "message": "m"}],
                             "items": [{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000, "rating": 4.8}]})
         result = self.fake.client().search("wildberries.ru", "ноутбук")
         self.assertEqual(result.total, 1000)
         self.assertEqual(result.items[0].price, 50000)
+        self.assertEqual(result.cost, 2)
+        self.assertEqual([w.code for w in result.warnings], [WarningCode.CITY_NOT_AVAILABLE])
         self.assertEqual(len(self.fake.requests), 2)
 
     def test_category_failure_is_a_plain_error(self):

@@ -13,8 +13,16 @@ namespace Z3l\PriceApiRu;
  * повторяются с паузой; остальные ошибки сразу бросаются как PriceApiException.
  *
  * Ответы — JSON API в виде ассоциативных массивов; поля описаны в https://priceapi.ru/docs
- * (price, old_price, currency, stock, title, seller, source, city, checked_at, cached; details — у /v1/details
- * и /v1/product). Значения stock — константы класса Stock.
+ * (price, old_price, currency, stock, title, seller, source, city, cost, warnings, checked_at, cached; details — у
+ * /v1/details и /v1/product). Значения stock — константы класса Stock.
+ *
+ * cost — сколько запросов лимита занял ответ: цена 1, или 2, если применён город (сайт цену по городу знает и это не
+ * его город по умолчанию); описание 1; цена с описанием — цена плюс 1 за описание; поиск и категория — 1 за каждые
+ * 10 товаров, вдвое больше с городом; 0 — ответ лимит не тратит. warnings — предупреждения (коды — константы класса
+ * Warning), есть только когда нужны: например, город к этому сайту не применить. Это не ошибка, а обычный ответ.
+ *
+ * Город (опция city): работает только на сайтах из city_sites ответа sites(); на остальных ответ — без города,
+ * с предупреждением в warnings. На urltoprice.com городов нет.
  */
 final class Client
 {
@@ -59,14 +67,16 @@ final class Client
     }
 
     /**
-     * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос.
+     * Цена, наличие, название и продавец товара по ссылке на его страницу (POST /v1/price). Тратит 1 запрос,
+     * или 2 за цену с применённым городом; сколько потрачено — в cost.
      * Если страница загрузилась, а цены на ней нет («цена по запросу»), это обычный ответ: price = null, price_error
      * (code, message, page_title) говорит почему, остальные поля — что нашлось на странице; лимит он не тратит.
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, price_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, checked_at:string, cached:bool}
-     *   stock — одно из констант Stock: in_stock, on_order, in_transit, offline_only, out_of_stock, unknown
+     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, price_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
+     *   stock — одно из констант Stock: in_stock, on_order, in_transit, offline_only, out_of_stock, unknown;
+     *   cost — 1, 2 с применённым городом, 0 у ответа без цены
      * @throws PageException 422: страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...)
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
@@ -79,13 +89,15 @@ final class Client
     /**
      * Описание товара по ссылке (POST /v1/details): фото, текст, бренд, артикулы, категории, характеристики,
      * таблицы размеров, размеры и цвета с ценой и наличием (variants), предложения других продавцов (offers).
-     * Та же загрузка страницы, что и для цены: после price() той же ссылки ответ приходит сразу. Тратит 1 запрос.
+     * Та же загрузка страницы, что и для цены: после price() той же ссылки ответ приходит сразу. Тратит 1 запрос (cost).
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, title:?string, seller:?string, currency:?string, details:?array{image:?string, images:?list<string>, description:?string, brand:?string, mpn:?string, sku:?string, rating:?float, reviews:?int, categories:?list<string>, specs:?list<array{name:string, value:string}>, tables:?list<array{title:?string, columns:list<string>, rows:list<list<string>>}>, variants:?list<array{url:?string, color:?string, size:?string, size_alt:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int, image:?string}>, offers:?list<array{url:?string, seller:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int}>}, city?:?string, checked_at:string, cached:bool}
-     *   цены размеров и предложений — в валюте currency; страница загрузилась, а описания нет — обычный ответ
-     *   с details = null, лимит не тратит
+     * @return array{url:string, title:?string, seller:?string, currency:?string, details:?array{image:?string, images:?list<string>, description:?string, brand:?string, mpn:?string, sku:?string, rating:?float, reviews:?int, categories:?list<string>, specs:?list<array{name:string, value:string, key?:?string, number?:?float, code?:?string}>, tables:?list<array{title:?string, columns:list<string>, rows:list<list<string>>}>, variants:?list<array{url:?string, color:?string, size:?string, size_alt:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int, image:?string}>, offers:?list<array{url:?string, seller:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int}>}, details_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
+     *   цены размеров и предложений — в валюте currency; у характеристик недвижимости и авто — постоянный key
+     *   (area, rooms, year, mileage...) и значение числом (number: 64.3 для «64,3 м²») или кодом (code: at для
+     *   «автоматическая»); страница загрузилась, а описания нет — обычный ответ: details_error говорит почему
+     *   (no_details), в details — то немногое, что нашлось (категории, артикул), или null; лимит не тратит, cost = 0
      * @throws PageException 422: страница не загрузилась или это не страница товара
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
@@ -96,14 +108,15 @@ final class Client
     }
 
     /**
-     * Цена и описание товара одним ответом (POST /v1/product): поля price() и details(). Тратит 1 запрос за цену
-     * и 1 за описание, каждый — только если он есть. Если цены нет, а описание есть, price = null, а price_error
+     * Цена и описание товара одним ответом (POST /v1/product): поля price() и details(). Тратит запросы цены
+     * (1, или 2 с применённым городом) и 1 за описание, каждое — только если оно есть; сколько потрачено — в cost. Если цены нет, а описание есть, price = null, а price_error
      * (code, message) говорит почему.
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, details:?array<string,mixed>, price_error:?array{code:string, message:?string}, city?:?string, checked_at:string, cached:bool}
-     *   нет ни цены, ни описания — тоже обычный ответ: price и details null, price_error говорит почему; лимит не тратит
+     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, details:?array<string,mixed>, price_error:?array{code:string, message:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
+     *   без описания в details — то немногое, что нашлось, или null; нет ни цены, ни описания — тоже обычный ответ:
+     *   price null, price_error говорит почему; лимит не тратит, cost = 0
      * @throws PageException 422: страница не загрузилась или это не страница товара
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
      * @throws PriceApiException любая другая ошибка
@@ -127,24 +140,29 @@ final class Client
         $data = $this->send('POST', $path, fn (int $wait) => [
             'url' => $url, 'max_age' => $options['max_age'] ?? null, 'wait' => $wait, 'city' => $options['city'] ?? null,
         ], $this->deadline($options['timeout'] ?? null));
-        // страница загрузилась без цены (или описания): приходит 422 с тем, что нашлось, — это ответ, причина в price_error
+        // страница загрузилась без цены (или описания): приходит 422 с тем, что нашлось, — это ответ, причина
+        // в price_error (у описания — в details_error); такой ответ лимит не тратит
         if (is_array($data['error'] ?? null)) {
-            if ($path !== '/v1/details' && ($data['price_error'] ?? null) === null) {
+            if ($path === '/v1/details') {
+                $data['details_error'] = $data['error'];
+            } elseif (($data['price_error'] ?? null) === null) {
                 $data['price_error'] = $data['error'];
             }
             unset($data['error']);
         }
+        $data['cost'] ??= 0;
         return $data;
     }
 
     /**
      * Цены по многим ссылкам (POST /v1/prices, частями по 100). Ждёт, пока не останется ссылок в статусе
      * pending, повторяя запрос только для них. Каждая ссылка возвращается один раз, со статусом ok или error,
-     * в порядке запроса ("url" — нормализованная ссылка).
+     * в порядке запроса ("url" — нормализованная ссылка). Ссылка со статусом ok — поля price() с cost
+     * (1, или 2 с применённым городом) и warnings, если они есть; у ссылки с ошибкой — error и нет cost.
      *
      * @param string[] $urls ссылки на страницы товаров
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return list<array<string,mixed>>
+     * @return list<array{url:string, status:string, price?:?float, old_price?:?float, currency?:?string, stock?:string, title?:?string, seller?:?string, source?:?string, city?:?string, cost?:int, warnings?:list<array{code:string, message:?string}>, error?:array{code:string, message:?string, page_title?:?string}, checked_at?:string, cached?:bool}>
      * @throws PendingTimeoutException часть страниц ещё грузилась; готовые ссылки — в getPartialResults()
      */
     public function prices(array $urls, array $options = []): array
@@ -196,12 +214,13 @@ final class Client
     }
 
     /**
-     * Страница результатов поиска магазина (POST /v1/search).
+     * Страница результатов поиска магазина (POST /v1/search). Тратит 1 запрос за каждые 10 товаров страницы,
+     * вдвое больше с применённым городом (cost).
      *
      * @param string $site домен магазина, например wildberries.ru
      * @param string $query что искать
      * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
-     * @return array<string,mixed> site, query, page, city, total, items, cost, checked_at, cached
+     * @return array<string,mixed> site, query, page, city, total, items, cost, warnings (если есть), checked_at, cached
      */
     public function search(string $site, string $query, array $options = []): array
     {
@@ -215,11 +234,12 @@ final class Client
     }
 
     /**
-     * Страница товаров категории магазина по её ссылке (POST /v1/category).
+     * Страница товаров категории магазина по её ссылке (POST /v1/category). Тратит 1 запрос за каждые 10 товаров
+     * страницы, вдвое больше с применённым городом (cost).
      *
      * @param string $url ссылка на категорию, как в браузере
      * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
-     * @return array<string,mixed> site, url, page, city, total, items, cost, checked_at, cached
+     * @return array<string,mixed> site, url, page, city, total, items, cost, warnings (если есть), checked_at, cached
      */
     public function category(string $url, array $options = []): array
     {
