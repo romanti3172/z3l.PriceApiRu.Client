@@ -140,7 +140,7 @@ public class PriceApiClientTests
              "details":{"image":"https://i/1.jpg","images":["https://i/1.jpg"],"description":"Text","brand":"Acme","mpn":null,"sku":"A1","rating":4.7,"reviews":55,
                "categories":["Women","Dresses"],"specs":[{"name":"Material","value":"Cotton"}],
                "tables":[{"title":"Sizes","columns":["RU","INT"],"rows":[["48","M"]]}],
-               "variants":[{"url":null,"color":"Red","size":"48","size_alt":"M","current":true,"price":1990,"old_price":2990,"stock":"offline_only","quantity":3,"image":null}],
+               "variants":[{"url":null,"color":"Red","size":"48","size_alt":"M","current":true,"price":1990,"old_price":2990,"stock":"offline_only","quantity":3,"image":null,"specs":[{"name":"Масса, кг","value":"8.7"}]}],
                "offers":[{"url":"https://shop.example.ru/product/1?seller=2","seller":"Other","current":false,"price":2100,"old_price":null,"stock":"in_stock","quantity":null}]},
              "city":"moscow","checked_at":"2026-12-20T10:00:00Z","cached":true}
             """, null));
@@ -158,6 +158,7 @@ public class PriceApiClientTests
         var v = Assert.Single(d.Details.Variants!);
         Assert.True(v.Current);
         Assert.Equal("M", v.SizeAlt);
+        Assert.Equal("8.7", Assert.Single(v.Specs!).Value);
         Assert.Equal(1990m, v.Price);
         Assert.Equal(StockStates.OfflineOnly, v.Stock);
         Assert.Equal(3, v.Quantity);

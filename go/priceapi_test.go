@@ -203,7 +203,8 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 			"specs":  []any{map[string]any{"name": "Material", "value": "Cotton"}},
 			"tables": []any{map[string]any{"title": "Sizes", "columns": []any{"RU", "INT"}, "rows": []any{[]any{"48", "M"}}}},
 			"variants": []any{map[string]any{"url": nil, "color": "Red", "size": "48", "size_alt": "M", "current": true,
-				"price": 1990, "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": nil}},
+				"price": 1990, "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": nil,
+				"specs": []any{map[string]any{"name": "Масса, кг", "value": "8.7"}}}},
 			"offers": []any{map[string]any{"url": testURL + "?seller=2", "seller": "Other", "current": false, "price": 2100,
 				"old_price": nil, "stock": "in_stock", "quantity": nil}}},
 		"city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": true}, 0)
@@ -219,7 +220,7 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 		t.Fatalf("fields %+v", d)
 	}
 	v := d.Details.Variants[0]
-	if !v.Current || *v.SizeAlt != "M" || *v.Price != 1990 || v.Stock != StockOfflineOnly || *v.Quantity != 3 || v.URL != nil {
+	if !v.Current || *v.SizeAlt != "M" || *v.Price != 1990 || v.Stock != StockOfflineOnly || *v.Quantity != 3 || v.URL != nil || len(v.Specs) != 1 || v.Specs[0].Value != "8.7" {
 		t.Fatalf("variant %+v", v)
 	}
 	o := d.Details.Offers[0]

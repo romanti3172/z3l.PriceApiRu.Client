@@ -98,7 +98,7 @@ test("описание: размеры, предложения, таблицы; 
     details: { image: "https://i/1.jpg", images: ["https://i/1.jpg"], description: "Text", brand: "Acme", mpn: null, sku: "A1", rating: 4.7, reviews: 55,
       categories: ["Women", "Dresses"], specs: [{ name: "Material", value: "Cotton" }],
       tables: [{ title: "Sizes", columns: ["RU", "INT"], rows: [["48", "M"]] }],
-      variants: [{ url: null, color: "Red", size: "48", size_alt: "M", current: true, price: 1990, old_price: 2990, stock: "offline_only", quantity: 3, image: null }],
+      variants: [{ url: null, color: "Red", size: "48", size_alt: "M", current: true, price: 1990, old_price: 2990, stock: "offline_only", quantity: 3, image: null, specs: [{ name: "Масса, кг", value: "8.7" }] }],
       offers: [{ url: URL_ + "?seller=2", seller: "Other", current: false, price: 2100, old_price: null, stock: "in_stock", quantity: null }] },
     city: "moscow", checked_at: "2026-12-20T10:00:00Z", cached: true } });
 
@@ -114,6 +114,7 @@ test("описание: размеры, предложения, таблицы; 
   const v = d.details!.variants![0];
   assert.equal(v.current, true);
   assert.equal(v.size_alt, "M");
+  assert.equal(v.specs?.[0].value, "8.7");
   assert.equal(v.stock, Stock.OfflineOnly);
   assert.equal(v.quantity, 3);
   const o = d.details!.offers![0];

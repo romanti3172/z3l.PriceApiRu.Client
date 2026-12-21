@@ -189,6 +189,8 @@ public sealed class ProductVariant
     [JsonPropertyName("quantity")] public int? Quantity { get; set; }
     /// <summary>Фото варианта.</summary>
     [JsonPropertyName("image")] public string? Image { get; set; }
+    /// <summary>Параметры именно этого варианта из его строки на странице (единица, масса исполнения), а не товара.</summary>
+    [JsonPropertyName("specs")] public List<ProductSpec>? Specs { get; set; }
 }
 
 /// <summary>Предложение продавца на карточке товара; цены — в валюте ответа.</summary>

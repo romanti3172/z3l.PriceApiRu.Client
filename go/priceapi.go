@@ -99,6 +99,7 @@ type Variant struct {
 	Stock    string   `json:"stock"`    // см. константы Stock*
 	Quantity *int     `json:"quantity"` // сколько штук у магазина, если он говорит
 	Image    *string  `json:"image"`
+	Specs    []Spec   `json:"specs"` // параметры именно этого варианта из его строки (единица, масса исполнения), а не товара
 }
 
 // Offer — предложение продавца на карточке товара; цены — в валюте ответа.

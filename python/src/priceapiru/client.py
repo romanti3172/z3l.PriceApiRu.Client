@@ -131,6 +131,7 @@ class Variant:
     stock: str = Stock.UNKNOWN  # см. Stock
     quantity: Optional[int] = None  # сколько штук у магазина, если он говорит
     image: Optional[str] = None
+    specs: Optional[List[Spec]] = None  # параметры именно этого варианта из его строки (единица, масса исполнения), а не товара
 
 
 @dataclass
@@ -175,6 +176,9 @@ class Details:
                 d.tables = [_build(Table, t) for t in d.tables]
             if d.variants is not None:
                 d.variants = [_build(Variant, v) for v in d.variants]
+                for v in d.variants:
+                    if v.specs is not None:
+                        v.specs = [_build(Spec, s) for s in v.specs]
             if d.offers is not None:
                 d.offers = [_build(Offer, o) for o in d.offers]
         return d

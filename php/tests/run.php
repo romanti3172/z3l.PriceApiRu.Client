@@ -128,7 +128,8 @@ $tests = [
                 'specs' => [['name' => 'Material', 'value' => 'Cotton']],
                 'tables' => [['title' => 'Sizes', 'columns' => ['RU', 'INT'], 'rows' => [['48', 'M']]]],
                 'variants' => [['url' => null, 'color' => 'Red', 'size' => '48', 'size_alt' => 'M', 'current' => true,
-                    'price' => 1990, 'old_price' => 2990, 'stock' => 'offline_only', 'quantity' => 3, 'image' => null]],
+                    'price' => 1990, 'old_price' => 2990, 'stock' => 'offline_only', 'quantity' => 3, 'image' => null,
+                    'specs' => [['name' => 'Масса, кг', 'value' => '8.7']]]],
                 'offers' => [['url' => URL . '?seller=2', 'seller' => 'Other', 'current' => false, 'price' => 2100,
                     'old_price' => null, 'stock' => 'in_stock', 'quantity' => null]]],
             'city' => 'moscow', 'checked_at' => '2026-12-20T10:00:00Z', 'cached' => true]);
@@ -138,7 +139,7 @@ $tests = [
         check($d['details']['tables'][0]['rows'][0][1] === 'M', 'tables');
         check($d['details']['rating'] == 4.7 && $d['details']['reviews'] === 55, 'rating');
         $v = $d['details']['variants'][0];
-        check($v['current'] === true && $v['size_alt'] === 'M' && $v['price'] == 1990 && $v['stock'] === Stock::OFFLINE_ONLY && $v['quantity'] === 3, 'variant');
+        check($v['current'] === true && $v['size_alt'] === 'M' && $v['price'] == 1990 && $v['stock'] === Stock::OFFLINE_ONLY && $v['quantity'] === 3 && $v['specs'][0]['value'] === '8.7', 'variant');
         $o = $d['details']['offers'][0];
         check($o['seller'] === 'Other' && $o['current'] === false && $o['price'] == 2100, 'offer');
     },

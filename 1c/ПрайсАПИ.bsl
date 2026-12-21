@@ -24,7 +24,7 @@
 // offline_only (только в магазинах сети, не онлайн), out_of_stock (нет), unknown (страница не сообщает).
 // Даты (checked_at, paid_until, month_start, month_end) приходят типом Дата (UTC).
 //
-// Версия 1.3.0. Лицензия MIT.
+// Версия 1.3.1. Лицензия MIT.
 
 #Область ПрограммныйИнтерфейс
 
@@ -96,7 +96,8 @@
 //     specs - Массив: name, value и у основных характеристик недвижимости и авто key (area, rooms, year,
 //             mileage...), number (значение числом: 64.3 для «64,3 м²»), code (значение кодом: at для «автоматическая»);
 //     tables (title, columns, rows),
-//     variants - Массив: url, color, size, size_alt, current, price, old_price, stock, quantity, image;
+//     variants - Массив: url, color, size, size_alt, current, price, old_price, stock, quantity, image,
+//                  specs (параметры именно этого варианта из его строки: единица, масса исполнения);
 //     offers   - Массив: url, seller, current, price, old_price, stock, quantity.
 //   Страница загрузилась, а описания на ней нет — обычный ответ: "details_error" (code, message) говорит почему
 //   (no_details), в "details" — то немногое, что нашлось (категории, артикул), или Неопределено; лимит не тратит,

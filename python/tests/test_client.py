@@ -121,7 +121,8 @@ class ClientTests(unittest.TestCase):
                         "specs": [{"name": "Material", "value": "Cotton"}],
                         "tables": [{"title": "Sizes", "columns": ["RU", "INT"], "rows": [["48", "M"]]}],
                         "variants": [{"url": None, "color": "Red", "size": "48", "size_alt": "M", "current": True, "price": 1990,
-                                      "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": None}],
+                                      "old_price": 2990, "stock": "offline_only", "quantity": 3, "image": None,
+                                      "specs": [{"name": "Масса, кг", "value": "8.7"}]}],
                         "offers": [{"url": URL + "?seller=2", "seller": "Other", "current": False, "price": 2100,
                                     "old_price": None, "stock": "in_stock", "quantity": None}]},
             "city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": True})
@@ -139,6 +140,7 @@ class ClientTests(unittest.TestCase):
         v = d.details.variants[0]
         self.assertTrue(v.current)
         self.assertEqual(v.size_alt, "M")
+        self.assertEqual(v.specs[0].value, "8.7")
         self.assertEqual(v.price, 1990)
         self.assertEqual(v.stock, Stock.OFFLINE_ONLY)
         self.assertEqual(v.quantity, 3)
