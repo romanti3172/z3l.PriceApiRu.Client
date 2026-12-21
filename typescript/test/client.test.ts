@@ -8,7 +8,7 @@ const URL_ = "https://shop.example.ru/product/1";
 const PRICE = {
   url: URL_, price: 12990, old_price: 15990, currency: "RUB", stock: "in_stock", title: "Phone",
   seller: "Acme Store", source: "jsonld", city: null,
-  checked_at: "2026-10-31T20:15:04Z", cached: false,
+  checked_at: "2026-10-31T20:15:04Z",
 };
 
 /** Поддельный ответ сервера; status 0 — сетевой сбой. */
@@ -80,15 +80,21 @@ test("нет цены — обычный ответ: price null, причина 
 
 test("страница не загрузилась — PageError с заголовком того, что пришло", async () => {
   const f = fake();
-  f.answers.push({ status: 422, body: { url: URL_, error: { code: "invalid_page", message: "Bot protection", page_title: "Just a moment..." }, cached: false } });
+  f.answers.push({ status: 422, body: { url: URL_, error: { code: "invalid_page", message: "Bot protection", page_title: "Just a moment..." } } });
   await assert.rejects(f.client().price(URL_), (e: unknown) =>
     e instanceof PageError && e.status === 422 && e.code === "invalid_page" && e.pageTitle === "Just a moment..." && !("partial" in e));
 });
 
 test("ответ с ценой — price_error null", async () => {
   const f = fake();
-  f.answers.push({ status: 200, body: { url: URL_, price: 100, currency: "RUB", stock: "in_stock", title: "X", seller: null, source: "jsonld", cached: false } });
+  f.answers.push({ status: 200, body: { url: URL_, price: 100, currency: "RUB", stock: "in_stock", title: "X", seller: null, source: "jsonld" } });
   assert.equal((await f.client().price(URL_)).price_error, null);
+});
+
+test("наличие reserved: единственный экземпляр зарезервирован", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { ...PRICE, stock: "reserved" } });
+  assert.equal((await f.client().price(URL_)).stock, Stock.Reserved);
 });
 
 test("описание: размеры, предложения, таблицы; запрос — POST /v1/details", async () => {
@@ -100,7 +106,7 @@ test("описание: размеры, предложения, таблицы; 
       tables: [{ title: "Sizes", columns: ["RU", "INT"], rows: [["48", "M"]] }],
       variants: [{ url: null, color: "Red", size: "48", size_alt: "M", current: true, price: 1990, old_price: 2990, stock: "offline_only", quantity: 3, image: null, specs: [{ name: "Масса, кг", value: "8.7" }] }],
       offers: [{ url: URL_ + "?seller=2", seller: "Other", current: false, price: 2100, old_price: null, stock: "in_stock", quantity: null }] },
-    city: "moscow", checked_at: "2026-12-20T10:00:00Z", cached: true } });
+    city: "moscow", checked_at: "2026-12-20T10:00:00Z" } });
 
   const d = await f.client().details(URL_);
 
@@ -125,7 +131,7 @@ test("описание: размеры, предложения, таблицы; 
 test("страница без описания — обычный ответ с details null", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, currency: "RUB", title: "Phone", seller: null, details: null, city: null,
-    error: { code: "no_details", message: "No description" }, cached: false } });
+    error: { code: "no_details", message: "No description" } } });
   const d = await f.client().details(URL_);
   assert.equal(d.title, "Phone");
   assert.equal(d.details, null);
@@ -137,7 +143,7 @@ test("без описания страница может нести немно�
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, currency: null, title: "Phone", seller: null,
     details: { image: null, sku: "A-1", categories: ["Phones"], specs: null, variants: null, offers: null }, city: null,
-    error: { code: "no_details", message: "No description" }, checked_at: "2026-12-20T10:00:00Z", cached: false } });
+    error: { code: "no_details", message: "No description" }, checked_at: "2026-12-20T10:00:00Z" } });
   const d = await f.client().details(URL_);
   assert.deepEqual(d.details?.categories, ["Phones"]);
   assert.equal(d.details?.sku, "A-1");
@@ -162,7 +168,7 @@ test("цена с городом: cost 2; город, которого у сай
 test("характеристики с постоянным ключом несут значение числом или кодом", async () => {
   const f = fake();
   f.answers.push({ status: 200, body: { url: URL_, currency: "RUB", title: "Car", seller: null, city: null, cost: 1,
-    checked_at: "2026-12-20T10:00:00Z", cached: false,
+    checked_at: "2026-12-20T10:00:00Z",
     details: { specs: [
       { name: "Пробег", value: "64 300 км", key: "mileage", number: 64300 },
       { name: "Коробка", value: "автоматическая", key: "transmission", code: "at" },
@@ -179,7 +185,7 @@ test("характеристики с постоянным ключом несу
 test("ни цены, ни описания — обычный ответ product с price_error из error", async () => {
   const f = fake();
   f.answers.push({ status: 422, body: { url: URL_, price: null, currency: null, stock: "on_order", title: "Fan", seller: null, details: null,
-    city: null, error: { code: "no_price", message: "Price on request" }, cached: false } });
+    city: null, error: { code: "no_price", message: "Price on request" } } });
   const p = await f.client().product(URL_);
   assert.equal(p.price, null);
   assert.equal(p.details, null);
@@ -191,7 +197,7 @@ test("цена и описание: без цены price null и price_error", 
   const f = fake();
   f.answers.push({ status: 200, body: { url: URL_, price: null, old_price: null, currency: null, stock: "unknown", title: "Machine",
     seller: null, details: { brand: "Acme", specs: [{ name: "Power", value: "5 kW" }] }, source: null,
-    price_error: { code: "no_price", message: "Price on request" }, city: null, checked_at: "2026-12-20T10:00:00Z", cached: false } });
+    price_error: { code: "no_price", message: "Price on request" }, city: null, checked_at: "2026-12-20T10:00:00Z" } });
   const p = await f.client().product(URL_);
   assert.ok(f.requests[0].url.endsWith("/v1/product"));
   assert.equal(p.price, null);
@@ -269,7 +275,7 @@ test("пакет отправляется частями по 100", async () => 
 test("поиск ждёт pending", async () => {
   const f = fake();
   f.answers.push({ status: 202, body: { site: "wildberries.ru", query: "ноутбук", page: 1, status: "pending", retry_after: 5 }, retryAfter: 5 });
-  f.answers.push({ status: 200, body: { site: "wildberries.ru", query: "ноутбук", page: 1, total: 1000, cost: 2, cached: false,
+  f.answers.push({ status: 200, body: { site: "wildberries.ru", query: "ноутбук", page: 1, total: 1000, cost: 2,
     warnings: [{ code: "city_not_available", message: "m" }],
     items: [{ url: "https://www.wildberries.ru/catalog/1/detail.aspx", title: "Laptop", price: 50000 }] } });
   const result = await f.client().search("wildberries.ru", "ноутбук");
@@ -278,6 +284,16 @@ test("поиск ждёт pending", async () => {
   assert.equal(result.warnings?.[0].code, WarningCode.CityNotAvailable);
   assert.equal(result.items[0].price, 50000);
   assert.equal(f.requests.length, 2);
+});
+
+test("поиск по названию бренда: предупреждение brand_page со ссылками на категории бренда", async () => {
+  const f = fake();
+  f.answers.push({ status: 200, body: { site: "dns-shop.ru", query: "casio", page: 1, total: 3, cost: 1,
+    warnings: [{ code: "brand_page", message: "m", links: ["https://www.dns-shop.ru/catalog/x/y/?brand=casio"] }],
+    items: [{ url: "https://www.dns-shop.ru/product/1/", title: "Watch", price: 5000 }] } });
+  const result = await f.client().search("dns-shop.ru", "casio");
+  assert.equal(result.warnings?.[0].code, WarningCode.BrandPage);
+  assert.deepEqual(result.warnings?.[0].links, ["https://www.dns-shop.ru/catalog/x/y/?brand=casio"]);
 });
 
 test("ошибка категории — обычная PriceApiError", async () => {

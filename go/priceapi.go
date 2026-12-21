@@ -41,6 +41,8 @@ type Spec struct {
 type Warning struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Links — у WarningBrandPage ссылки на категории бренда (их товары — через Category); у остальных кодов nil.
+	Links []string `json:"links"`
 }
 
 // Коды предупреждений (Warning.Code).
@@ -49,6 +51,9 @@ const (
 	WarningCityNotSupported = "city_not_supported"
 	// WarningCityNotAvailable — сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию.
 	WarningCityNotAvailable = "city_not_available"
+	// WarningBrandPage — поиск (dns-shop.ru): запрос — название бренда, и магазин показал страницу бренда вместо поиска;
+	// товары — те немногие, что на этой странице, а Warning.Links — ссылки на категории бренда (спросите их через Category).
+	WarningBrandPage = "brand_page"
 )
 
 // Table — таблица размеров или моделей со страницы товара.
@@ -83,6 +88,7 @@ const (
 	StockOnOrder     = "on_order"     // под заказ или предзаказ
 	StockInTransit   = "in_transit"   // в пути в магазин
 	StockOfflineOnly = "offline_only" // только в магазинах сети, не онлайн
+	StockReserved    = "reserved"     // единственный экземпляр (ресейл) зарезервирован или снят продавцом на время: не продан, может вернуться
 	StockOutOfStock  = "out_of_stock" // нет в наличии
 	StockUnknown     = "unknown"      // страница не сообщает
 )
@@ -119,7 +125,7 @@ type Price struct {
 	Price    *float64 `json:"price"`     // nil, если товара нет и цена не показана
 	OldPrice *float64 `json:"old_price"` // зачёркнутая цена до скидки, nil, если её нет
 	Currency *string  `json:"currency"`  // код валюты ISO 4217
-	Stock    string   `json:"stock"`     // in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (константы Stock*)
+	Stock    string   `json:"stock"`     // in_stock, on_order, in_transit, offline_only, reserved, out_of_stock, unknown (константы Stock*)
 	Title    *string  `json:"title"`
 	Seller   *string  `json:"seller"` // продавец на маркетплейсе; nil на сайте самого магазина или если страница не сообщает
 	Source   *string  `json:"source"` // откуда цена: jsonld, microdata, meta, site, vision; nil, если цены нет
@@ -132,7 +138,6 @@ type Price struct {
 	Cost      int        `json:"cost"`
 	Warnings  []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt *time.Time `json:"checked_at"`
-	Cached    bool       `json:"cached"`
 }
 
 // DetailsResult — ответ /v1/details: описание товара из той же загрузки страницы, что и цена.
@@ -151,7 +156,6 @@ type DetailsResult struct {
 	Cost         int        `json:"cost"`     // сколько запросов лимита занял ответ: 1; 0 — описания нет, лимит не тратится
 	Warnings     []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt    *time.Time `json:"checked_at"`
-	Cached       bool       `json:"cached"`
 }
 
 // Product — ответ /v1/product: цена и описание одним ответом. Если нашлось только одно из двух, другое nil,
@@ -174,7 +178,6 @@ type Product struct {
 	Cost      int        `json:"cost"`
 	Warnings  []Warning  `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt *time.Time `json:"checked_at"`
-	Cached    bool       `json:"cached"`
 }
 
 // ErrorInfo — описание ошибки из ответа API.
@@ -200,7 +203,6 @@ type PricesItem struct {
 	Warnings  []Warning  `json:"warnings"` // предупреждения по этой ссылке; nil, если их нет
 	Error     *ErrorInfo `json:"error"`
 	CheckedAt *time.Time `json:"checked_at"`
-	Cached    bool       `json:"cached"`
 }
 
 // SearchItem — товар на странице поиска или категории; Price — цена из карточки в выдаче.
@@ -226,9 +228,8 @@ type SearchResult struct {
 	Total     *int         `json:"total"`
 	Items     []SearchItem `json:"items"`
 	Cost      int          `json:"cost"`     // запросов лимита: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
-	Warnings  []Warning    `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
+	Warnings  []Warning    `json:"warnings"` // например, что город к этому сайту не применить или что показана страница бренда (WarningBrandPage); nil, если их нет
 	CheckedAt *time.Time   `json:"checked_at"`
-	Cached    bool         `json:"cached"`
 }
 
 // CategoryResult — ответ /v1/category: страница товаров категории.
@@ -242,7 +243,6 @@ type CategoryResult struct {
 	Cost      int          `json:"cost"`     // запросов лимита: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
 	Warnings  []Warning    `json:"warnings"` // например, что город к этому сайту не применить; nil, если их нет
 	CheckedAt *time.Time   `json:"checked_at"`
-	Cached    bool         `json:"cached"`
 }
 
 // Sites — ответ /v1/sites: где работают поиск и категории, ключи городов.

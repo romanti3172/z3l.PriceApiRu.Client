@@ -13,7 +13,7 @@ namespace Z3l\PriceApiRu;
  * повторяются с паузой; остальные ошибки сразу бросаются как PriceApiException.
  *
  * Ответы — JSON API в виде ассоциативных массивов; поля описаны в https://priceapi.ru/docs
- * (price, old_price, currency, stock, title, seller, source, city, cost, warnings, checked_at, cached; details — у
+ * (price, old_price, currency, stock, title, seller, source, city, cost, warnings, checked_at; details — у
  * /v1/details и /v1/product). Значения stock — константы класса Stock.
  *
  * cost — сколько запросов лимита занял ответ: цена 1, или 2, если применён город (сайт цену по городу знает и это не
@@ -74,8 +74,8 @@ final class Client
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, price_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
-     *   stock — одно из констант Stock: in_stock, on_order, in_transit, offline_only, out_of_stock, unknown;
+     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, price_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string, links?:?list<string>}>, checked_at:string}
+     *   stock — одно из констант Stock: in_stock, on_order, in_transit, offline_only, reserved, out_of_stock, unknown;
      *   cost — 1, 2 с применённым городом, 0 у ответа без цены
      * @throws PageException 422: страница не загрузилась или это не страница товара (not_loaded, invalid_page, not_found...)
      * @throws PendingTimeoutException страница ещё грузилась, когда истёк таймаут
@@ -93,7 +93,7 @@ final class Client
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, title:?string, seller:?string, currency:?string, details:?array{image:?string, images:?list<string>, description:?string, brand:?string, mpn:?string, sku:?string, rating:?float, reviews:?int, categories:?list<string>, specs:?list<array{name:string, value:string, key?:?string, number?:?float, code?:?string}>, tables:?list<array{title:?string, columns:list<string>, rows:list<list<string>>}>, variants:?list<array{url:?string, color:?string, size:?string, size_alt:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int, image:?string, specs?:?list<array{name:string, value:string, key?:?string, number?:?float, code?:?string}>}>, offers:?list<array{url:?string, seller:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int}>}, details_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
+     * @return array{url:string, title:?string, seller:?string, currency:?string, details:?array{image:?string, images:?list<string>, description:?string, brand:?string, mpn:?string, sku:?string, rating:?float, reviews:?int, categories:?list<string>, specs:?list<array{name:string, value:string, key?:?string, number?:?float, code?:?string}>, tables:?list<array{title:?string, columns:list<string>, rows:list<list<string>>}>, variants:?list<array{url:?string, color:?string, size:?string, size_alt:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int, image:?string, specs?:?list<array{name:string, value:string, key?:?string, number?:?float, code?:?string}>}>, offers:?list<array{url:?string, seller:?string, current:bool, price:?float, old_price:?float, stock:string, quantity:?int}>}, details_error?:?array{code:string, message:?string, page_title?:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string, links?:?list<string>}>, checked_at:string}
      *   цены размеров и предложений — в валюте currency; у характеристик недвижимости и авто — постоянный key
      *   (area, rooms, year, mileage...) и значение числом (number: 64.3 для «64,3 м²») или кодом (code: at для
      *   «автоматическая»); страница загрузилась, а описания нет — обычный ответ: details_error говорит почему
@@ -114,7 +114,7 @@ final class Client
      *
      * @param string $url ссылка на страницу товара
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, details:?array<string,mixed>, price_error:?array{code:string, message:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string}>, checked_at:string, cached:bool}
+     * @return array{url:string, price:?float, old_price:?float, currency:?string, stock:string, title:?string, seller:?string, source:?string, details:?array<string,mixed>, price_error:?array{code:string, message:?string}, city?:?string, cost:int, warnings?:list<array{code:string, message:?string, links?:?list<string>}>, checked_at:string}
      *   без описания в details — то немногое, что нашлось, или null; нет ни цены, ни описания — тоже обычный ответ:
      *   price null, price_error говорит почему; лимит не тратит, cost = 0
      * @throws PageException 422: страница не загрузилась или это не страница товара
@@ -162,7 +162,7 @@ final class Client
      *
      * @param string[] $urls ссылки на страницы товаров
      * @param array{max_age?:int, city?:string, timeout?:float} $options max_age, ключ города, таймаут вызова
-     * @return list<array{url:string, status:string, price?:?float, old_price?:?float, currency?:?string, stock?:string, title?:?string, seller?:?string, source?:?string, city?:?string, cost?:int, warnings?:list<array{code:string, message:?string}>, error?:array{code:string, message:?string, page_title?:?string}, checked_at?:string, cached?:bool}>
+     * @return list<array{url:string, status:string, price?:?float, old_price?:?float, currency?:?string, stock?:string, title?:?string, seller?:?string, source?:?string, city?:?string, cost?:int, warnings?:list<array{code:string, message:?string, links?:?list<string>}>, error?:array{code:string, message:?string, page_title?:?string}, checked_at?:string}>
      * @throws PendingTimeoutException часть страниц ещё грузилась; готовые ссылки — в getPartialResults()
      */
     public function prices(array $urls, array $options = []): array
@@ -220,7 +220,10 @@ final class Client
      * @param string $site домен магазина, например wildberries.ru
      * @param string $query что искать
      * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
-     * @return array<string,mixed> site, query, page, city, total, items, cost, warnings (если есть), checked_at, cached
+     * @return array<string,mixed> site, query, page, city, total, items, cost, warnings (если есть), checked_at;
+     *   запрос — название бренда, и магазин (dns-shop.ru) показал страницу бренда вместо поиска — предупреждение
+     *   Warning::BRAND_PAGE: items — те немногие товары, что на этой странице, а links предупреждения — ссылки на
+     *   категории бренда (спросите их через category())
      */
     public function search(string $site, string $query, array $options = []): array
     {
@@ -239,7 +242,7 @@ final class Client
      *
      * @param string $url ссылка на категорию, как в браузере
      * @param array{page?:int, city?:string, max_age?:int, timeout?:float} $options страница, город, max_age, таймаут
-     * @return array<string,mixed> site, url, page, city, total, items, cost, warnings (если есть), checked_at, cached
+     * @return array<string,mixed> site, url, page, city, total, items, cost, warnings (если есть), checked_at
      */
     public function category(string $url, array $options = []): array
     {

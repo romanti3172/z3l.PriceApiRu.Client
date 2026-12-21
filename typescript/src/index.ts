@@ -9,9 +9,10 @@
 
 /**
  * Наличие: in_stock — можно купить; on_order — под заказ или предзаказ; in_transit — в пути в магазин;
- * offline_only — только в магазинах сети, не онлайн; out_of_stock — нет; unknown — страница не сообщает.
+ * offline_only — только в магазинах сети, не онлайн; reserved — единственный экземпляр (ресейл) зарезервирован или снят
+ * продавцом на время: не продан, может вернуться в продажу; out_of_stock — нет; unknown — страница не сообщает.
  */
-export type Stock = "in_stock" | "on_order" | "in_transit" | "offline_only" | "out_of_stock" | "unknown";
+export type Stock = "in_stock" | "on_order" | "in_transit" | "offline_only" | "reserved" | "out_of_stock" | "unknown";
 
 /** Значения поля stock. */
 export const Stock = {
@@ -19,6 +20,7 @@ export const Stock = {
   OnOrder: "on_order",
   InTransit: "in_transit",
   OfflineOnly: "offline_only",
+  Reserved: "reserved",
   OutOfStock: "out_of_stock",
   Unknown: "unknown",
 } as const satisfies Record<string, Stock>;
@@ -39,14 +41,16 @@ export interface Spec {
 
 /** Предупреждение в обычном ответе: запрос выполнен, но не совсем как просили. Коды — в WarningCode. */
 export interface ApiWarning {
-  /** Код: city_not_supported, city_not_available. */
+  /** Код: city_not_supported, city_not_available, brand_page. */
   code: WarningCode | string;
   /** Текст предупреждения. */
   message?: string;
+  /** У brand_page — ссылки на категории бренда (их товары — через category()); у остальных кодов нет. */
+  links?: string[] | null;
 }
 
 /** Коды предупреждений. */
-export type WarningCode = "city_not_supported" | "city_not_available";
+export type WarningCode = "city_not_supported" | "city_not_available" | "brand_page";
 
 /** Коды предупреждений константами. */
 export const WarningCode = {
@@ -54,6 +58,11 @@ export const WarningCode = {
   CityNotSupported: "city_not_supported",
   /** Сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию. */
   CityNotAvailable: "city_not_available",
+  /**
+   * Поиск (dns-shop.ru): запрос — название бренда, и магазин показал страницу бренда вместо поиска; товары — те немногие,
+   * что на этой странице, а links — ссылки на категории бренда (спросите их через category()).
+   */
+  BrandPage: "brand_page",
 } as const satisfies Record<string, WarningCode>;
 /** Таблица размеров или моделей со страницы товара. */
 export interface Table { title: string | null; columns: string[]; rows: string[][] }
@@ -155,8 +164,6 @@ export interface Price {
   warnings?: ApiWarning[];
   /** Когда загружена страница: ISO 8601, UTC. */
   checked_at: string;
-  /** true — ответ из сохранённой загрузки не старше max_age. */
-  cached: boolean;
 }
 
 /** Описание ошибки из ответа API: код (no_price, not_loaded...), текст, заголовок загруженной страницы (<title>). */
@@ -187,7 +194,6 @@ export interface DetailsResult {
   /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
   warnings?: ApiWarning[];
   checked_at: string;
-  cached: boolean;
 }
 
 /**
@@ -218,7 +224,6 @@ export interface Product {
   /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
   warnings?: ApiWarning[];
   checked_at: string;
-  cached: boolean;
 }
 
 /** Одна ссылка из /v1/prices: статус "ok" — поля цены, "error" — поле `error`. */
@@ -257,10 +262,12 @@ export interface SearchResult {
   items: SearchItem[];
   /** Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город. */
   cost: number;
-  /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
+  /**
+   * Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available) или что
+   * вместо поиска показана страница бренда (brand_page, ссылки на категории бренда — в links); нет, если их нет.
+   */
   warnings?: ApiWarning[];
   checked_at: string;
-  cached: boolean;
 }
 
 /** Ответ /v1/category: страница товаров категории. */
@@ -276,7 +283,6 @@ export interface CategoryResult {
   /** Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); нет, если их нет. */
   warnings?: ApiWarning[];
   checked_at: string;
-  cached: boolean;
 }
 
 /** Ответ /v1/sites: где работают поиск и категории, ключи городов. */

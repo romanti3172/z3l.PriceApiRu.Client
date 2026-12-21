@@ -16,7 +16,7 @@ URL = "https://shop.example.ru/product/1"
 PRICE = {
     "url": URL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "stock": "in_stock",
     "title": "Phone", "seller": "Acme Store",
-    "source": "jsonld", "city": None, "checked_at": "2026-10-31T20:15:04Z", "cached": False,
+    "source": "jsonld", "city": None, "checked_at": "2026-10-31T20:15:04Z",
 }
 
 
@@ -101,10 +101,14 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(p.stock, Stock.IN_STOCK)
         self.assertEqual(len(self.fake.requests), 1)
 
+    def test_price_reads_reserved_stock(self):
+        """Наличие reserved: единственный экземпляр зарезервирован."""
+        self.fake.add(200, dict(PRICE, stock="reserved"))
+        self.assertEqual(self.fake.client().price(URL).stock, Stock.RESERVED)
+
     def test_page_not_loaded_is_a_page_error(self):
         """Страница не загрузилась — PageError с заголовком того, что пришло."""
-        self.fake.add(422, {"url": URL, "error": {"code": "invalid_page", "message": "Bot protection", "page_title": "Just a moment..."},
-                            "cached": False})
+        self.fake.add(422, {"url": URL, "error": {"code": "invalid_page", "message": "Bot protection", "page_title": "Just a moment..."}})
         with self.assertRaises(PageError) as e:
             self.fake.client().price(URL)
         self.assertEqual(e.exception.status, 422)
@@ -125,7 +129,7 @@ class ClientTests(unittest.TestCase):
                                       "specs": [{"name": "Масса, кг", "value": "8.7"}]}],
                         "offers": [{"url": URL + "?seller=2", "seller": "Other", "current": False, "price": 2100,
                                     "old_price": None, "stock": "in_stock", "quantity": None}]},
-            "city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": True})
+            "city": "moscow", "checked_at": "2026-12-20T10:00:00Z"})
 
         d = self.fake.client().details(URL)
 
@@ -148,12 +152,11 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(o.seller, "Other")
         self.assertFalse(o.current)
         self.assertEqual(o.price, 2100)
-        self.assertTrue(d.cached)
 
     def test_details_no_details_is_an_answer_without_details(self):
         """Страница без описания — обычный ответ с details None."""
         self.fake.add(422, {"url": URL, "currency": "RUB", "title": "Phone", "seller": None, "details": None, "city": None,
-                            "error": {"code": "no_details", "message": "No description"}, "cached": False})
+                            "error": {"code": "no_details", "message": "No description"}})
         d = self.fake.client().details(URL)
         self.assertEqual(d.title, "Phone")
         self.assertIsNone(d.details)
@@ -164,7 +167,7 @@ class ClientTests(unittest.TestCase):
         """Без описания страница может нести немногое найденное: категории, артикул."""
         self.fake.add(422, {"url": URL, "currency": None, "title": "Phone", "seller": None,
                             "details": {"image": None, "sku": "A-1", "categories": ["Phones"], "specs": None, "variants": None, "offers": None},
-                            "city": None, "error": {"code": "no_details", "message": "No description"}, "cached": False})
+                            "city": None, "error": {"code": "no_details", "message": "No description"}})
         d = self.fake.client().details(URL)
         self.assertEqual(d.details.categories, ["Phones"])
         self.assertEqual(d.details.sku, "A-1")
@@ -184,7 +187,7 @@ class ClientTests(unittest.TestCase):
 
     def test_details_specs_read_key_number_and_code(self):
         """Характеристики с постоянным ключом несут значение числом или кодом."""
-        self.fake.add(200, {"url": URL, "currency": "RUB", "title": "Car", "seller": None, "city": None, "cost": 1, "cached": False,
+        self.fake.add(200, {"url": URL, "currency": "RUB", "title": "Car", "seller": None, "city": None, "cost": 1,
                             "details": {"specs": [{"name": "Пробег", "value": "64 300 км", "key": "mileage", "number": 64300},
                                                   {"name": "Коробка", "value": "автоматическая", "key": "transmission", "code": "at"},
                                                   {"name": "Цвет", "value": "белый"}]}})
@@ -199,7 +202,7 @@ class ClientTests(unittest.TestCase):
     def test_product_without_price_and_details_is_an_answer(self):
         """Ни цены, ни описания — обычный ответ product с price_error из error."""
         self.fake.add(422, {"url": URL, "price": None, "currency": None, "stock": "on_order", "title": "Fan", "seller": None,
-                            "details": None, "city": None, "error": {"code": "no_price", "message": "Price on request"}, "cached": False})
+                            "details": None, "city": None, "error": {"code": "no_price", "message": "Price on request"}})
         p = self.fake.client().product(URL)
         self.assertIsNone(p.price)
         self.assertIsNone(p.details)
@@ -211,7 +214,7 @@ class ClientTests(unittest.TestCase):
         self.fake.add(200, {"url": URL, "price": None, "old_price": None, "currency": None, "stock": "unknown", "title": "Machine",
                             "seller": None, "details": {"brand": "Acme", "specs": [{"name": "Power", "value": "5 kW"}]}, "source": None,
                             "price_error": {"code": "no_price", "message": "Price on request"}, "city": None,
-                            "checked_at": "2026-12-20T10:00:00Z", "cached": False})
+                            "checked_at": "2026-12-20T10:00:00Z"})
         p = self.fake.client().product(URL)
         self.assertTrue(self.fake.requests[0][1].endswith("/v1/product"))
         self.assertIsNone(p.price)
@@ -223,7 +226,7 @@ class ClientTests(unittest.TestCase):
         """Цена и описание одним ответом."""
         self.fake.add(200, {"url": URL, "price": 12990, "old_price": None, "currency": "RUB", "stock": "in_transit", "title": "Phone",
                             "seller": "Shop", "details": {"brand": "Acme"}, "source": "site", "price_error": None, "city": None,
-                            "checked_at": "2026-12-20T10:00:00Z", "cached": False})
+                            "checked_at": "2026-12-20T10:00:00Z"})
         p = self.fake.client().product(URL)
         self.assertEqual(p.price, 12990)
         self.assertEqual(p.stock, Stock.IN_TRANSIT)
@@ -298,7 +301,7 @@ class ClientTests(unittest.TestCase):
     def test_search_waits_for_pending(self):
         """Поиск ждёт pending."""
         self.fake.add(202, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
-        self.fake.add(200, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2, "cached": False,
+        self.fake.add(200, {"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2,
                             "warnings": [{"code": "city_not_available", "message": "m"}],
                             "items": [{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000, "rating": 4.8}]})
         result = self.fake.client().search("wildberries.ru", "ноутбук")
@@ -307,6 +310,15 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(result.cost, 2)
         self.assertEqual([w.code for w in result.warnings], [WarningCode.CITY_NOT_AVAILABLE])
         self.assertEqual(len(self.fake.requests), 2)
+
+    def test_search_reads_brand_page_warning_links(self):
+        """Поиск по названию бренда (dns-shop.ru): предупреждение brand_page со ссылками на категории бренда."""
+        self.fake.add(200, {"site": "dns-shop.ru", "query": "casio", "page": 1, "total": 3, "cost": 1,
+                            "warnings": [{"code": "brand_page", "message": "m", "links": ["https://www.dns-shop.ru/catalog/x/y/?brand=casio"]}],
+                            "items": [{"url": "https://www.dns-shop.ru/product/1/", "title": "Watch", "price": 5000}]})
+        result = self.fake.client().search("dns-shop.ru", "casio")
+        self.assertEqual([w.code for w in result.warnings], [WarningCode.BRAND_PAGE])
+        self.assertEqual(result.warnings[0].links, ["https://www.dns-shop.ru/catalog/x/y/?brand=casio"])
 
     def test_category_failure_is_a_plain_error(self):
         """Ошибка категории — обычная PriceApiError."""

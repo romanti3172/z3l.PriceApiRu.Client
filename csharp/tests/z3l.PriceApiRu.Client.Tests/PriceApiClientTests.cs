@@ -12,7 +12,7 @@ public class PriceApiClientTests
     const string PriceJson = """
         {"url":"https://shop.example.ru/product/1","price":12990.00,"old_price":15990,"currency":"RUB","stock":"in_stock",
          "title":"Phone","seller":"Acme Store","source":"jsonld","city":null,
-         "checked_at":"2026-10-31T20:15:04Z","cached":false}
+         "checked_at":"2026-10-31T20:15:04Z"}
         """;
 
     /// <summary>Поддельный HTTP: очередь ответов (код 0 — сетевой сбой) и записанные запросы.</summary>
@@ -95,7 +95,7 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"stock":"in_stock","title":"Price on request",
-             "seller":null,"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"},"cached":false}
+             "seller":null,"error":{"code":"no_price","message":"No price on the page","page_title":"Price on request"}}
             """, null));
 
         var p = await Client().GetPriceAsync(Url);
@@ -113,7 +113,7 @@ public class PriceApiClientTests
     public async Task Price_page_not_loaded_is_a_page_exception()
     {
         fake.Answers.Enqueue((422, """
-            {"url":"https://shop.example.ru/product/1","error":{"code":"invalid_page","message":"Bot protection","page_title":"Just a moment..."},"cached":false}
+            {"url":"https://shop.example.ru/product/1","error":{"code":"invalid_page","message":"Bot protection","page_title":"Just a moment..."}}
             """, null));
 
         var e = await Assert.ThrowsAsync<PriceApiPageException>(() => Client().GetPriceAsync(Url));
@@ -131,6 +131,14 @@ public class PriceApiClientTests
         Assert.Null((await Client().GetPriceAsync(Url)).PriceError);
     }
 
+    /// <summary>Наличие reserved: единственный экземпляр зарезервирован.</summary>
+    [Fact]
+    public async Task Price_reads_reserved_stock()
+    {
+        fake.Answers.Enqueue((200, PriceJson.Replace("\"in_stock\"", "\"reserved\""), null));
+        Assert.Equal(StockStates.Reserved, (await Client().GetPriceAsync(Url)).Stock);
+    }
+
     /// <summary>Описание: размеры, предложения, таблицы; запрос — POST /v1/details.</summary>
     [Fact]
     public async Task Details_reads_variants_and_offers()
@@ -142,7 +150,7 @@ public class PriceApiClientTests
                "tables":[{"title":"Sizes","columns":["RU","INT"],"rows":[["48","M"]]}],
                "variants":[{"url":null,"color":"Red","size":"48","size_alt":"M","current":true,"price":1990,"old_price":2990,"stock":"offline_only","quantity":3,"image":null,"specs":[{"name":"Масса, кг","value":"8.7"}]}],
                "offers":[{"url":"https://shop.example.ru/product/1?seller=2","seller":"Other","current":false,"price":2100,"old_price":null,"stock":"in_stock","quantity":null}]},
-             "city":"moscow","checked_at":"2026-12-20T10:00:00Z","cached":true}
+             "city":"moscow","checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var d = await Client().GetDetailsAsync(Url);
@@ -166,7 +174,6 @@ public class PriceApiClientTests
         Assert.Equal("Other", o.Seller);
         Assert.False(o.Current);
         Assert.Equal(2100m, o.Price);
-        Assert.True(d.Cached);
     }
 
     /// <summary>Страница без описания — обычный ответ с Details = null.</summary>
@@ -175,7 +182,7 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","currency":"RUB","title":"Phone","seller":null,"details":null,
-             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var d = await Client().GetDetailsAsync(Url);
@@ -193,7 +200,7 @@ public class PriceApiClientTests
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","currency":null,"title":"Phone","seller":null,
              "details":{"image":null,"sku":"A-1","categories":["Phones"],"specs":null,"variants":null,"offers":null},
-             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "city":null,"error":{"code":"no_details","message":"No description"},"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var d = await Client().GetDetailsAsync(Url);
@@ -209,13 +216,13 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((200, """
             {"url":"https://shop.example.ru/product/1","price":100,"old_price":null,"currency":"RUB","stock":"in_stock","title":"Phone",
-             "seller":null,"source":"site","city":"spb","cost":2,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "seller":null,"source":"site","city":"spb","cost":2,"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
         fake.Answers.Enqueue((200, """
             {"url":"https://shop.example.ru/product/1","price":100,"old_price":null,"currency":"RUB","stock":"in_stock","title":"Phone",
              "seller":null,"source":"site","city":null,"cost":1,
              "warnings":[{"code":"city_not_supported","message":"The city parameter is not supported for shop.example.ru"}],
-             "checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var spb = await Client().GetPriceAsync(Url, new PriceOptions { City = "spb" });
@@ -236,7 +243,7 @@ public class PriceApiClientTests
              "details":{"specs":[{"name":"Пробег","value":"64 300 км","key":"mileage","number":64300},
                                  {"name":"Коробка","value":"автоматическая","key":"transmission","code":"at"},
                                  {"name":"Цвет","value":"белый"}]},
-             "city":null,"cost":1,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "city":null,"cost":1,"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var d = await Client().GetDetailsAsync(Url);
@@ -255,7 +262,7 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((422, """
             {"url":"https://shop.example.ru/product/1","price":null,"currency":null,"stock":"on_order","title":"Fan","seller":null,"details":null,
-             "city":null,"error":{"code":"no_price","message":"Price on request"},"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "city":null,"error":{"code":"no_price","message":"Price on request"},"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var p = await Client().GetProductAsync(Url);
@@ -273,7 +280,7 @@ public class PriceApiClientTests
         fake.Answers.Enqueue((200, """
             {"url":"https://shop.example.ru/product/1","price":null,"old_price":null,"currency":null,"stock":"unknown","title":"Machine",
              "seller":null,"details":{"brand":"Acme","specs":[{"name":"Power","value":"5 kW"}]},"source":null,
-             "price_error":{"code":"no_price","message":"Price on request"},"city":null,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "price_error":{"code":"no_price","message":"Price on request"},"city":null,"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var p = await Client().GetProductAsync(Url);
@@ -291,7 +298,7 @@ public class PriceApiClientTests
     {
         fake.Answers.Enqueue((200, """
             {"url":"https://shop.example.ru/product/1","price":12990,"old_price":null,"currency":"RUB","stock":"in_transit","title":"Phone",
-             "seller":"Shop","details":{"brand":"Acme"},"source":"site","price_error":null,"city":null,"checked_at":"2026-12-20T10:00:00Z","cached":false}
+             "seller":"Shop","details":{"brand":"Acme"},"source":"site","price_error":null,"city":null,"checked_at":"2026-12-20T10:00:00Z"}
             """, null));
 
         var p = await Client().GetProductAsync(Url);
@@ -345,13 +352,13 @@ public class PriceApiClientTests
         fake.Answers.Enqueue((200, """
             {"results":[
               {"url":"https://a.ru/1","status":"ok","price":100,"currency":"RUB","stock":"in_stock","cost":1,
-               "warnings":[{"code":"city_not_available","message":"m"}],"cached":true},
+               "warnings":[{"code":"city_not_available","message":"m"}]},
               {"url":"https://b.ru/2","status":"pending"},
               {"url":"https://c.ru/3","status":"error","error":{"code":"not_loaded","message":"m"}}],
              "pending":1,"message":"repeat","retry_after":10}
             """, null));
         fake.Answers.Enqueue((200, """
-            {"results":[{"url":"https://b.ru/2","status":"ok","price":200,"currency":"RUB","stock":"in_stock","cached":false}],"pending":0,"retry_after":null}
+            {"results":[{"url":"https://b.ru/2","status":"ok","price":200,"currency":"RUB","stock":"in_stock"}],"pending":0,"retry_after":null}
             """, null));
 
         var items = await Client().GetPricesAsync(new[] { "https://a.ru/1", "https://b.ru/2", "https://c.ru/3" });
@@ -405,7 +412,7 @@ public class PriceApiClientTests
         fake.Answers.Enqueue((200, """
             {"site":"wildberries.ru","query":"ноутбук","page":1,"city":null,"total":1000,
              "items":[{"url":"https://www.wildberries.ru/catalog/1/detail.aspx","title":"Laptop","price":50000,"currency":"RUB","rating":4.8,"reviews":12}],
-             "cost":2,"warnings":[{"code":"city_not_available","message":"m"}],"checked_at":"2026-12-19T00:00:00Z","cached":false}
+             "cost":2,"warnings":[{"code":"city_not_available","message":"m"}],"checked_at":"2026-12-19T00:00:00Z"}
             """, null));
 
         var result = await Client().SearchAsync("wildberries.ru", "ноутбук");
@@ -416,6 +423,23 @@ public class PriceApiClientTests
         Assert.Equal(50000m, Assert.Single(result.Items).Price);
         Assert.Equal(2, fake.Requests.Count);
         Assert.All(fake.Requests, r => Assert.Equal("/v1/search", r.Path));
+    }
+
+    /// <summary>Поиск по названию бренда (dns-shop.ru): предупреждение brand_page со ссылками на категории бренда.</summary>
+    [Fact]
+    public async Task Search_reads_brand_page_warning_links()
+    {
+        fake.Answers.Enqueue((200, """
+            {"site":"dns-shop.ru","query":"casio","page":1,"city":null,"total":3,
+             "items":[{"url":"https://www.dns-shop.ru/product/1/","title":"Watch","price":5000,"currency":"RUB"}],
+             "cost":1,"warnings":[{"code":"brand_page","message":"m","links":["https://www.dns-shop.ru/catalog/x/y/?brand=casio"]}],"checked_at":"2026-12-21T00:00:00Z"}
+            """, null));
+
+        var result = await Client().SearchAsync("dns-shop.ru", "casio");
+
+        var w = Assert.Single(result.Warnings!);
+        Assert.Equal(WarningCodes.BrandPage, w.Code);
+        Assert.Equal("https://www.dns-shop.ru/catalog/x/y/?brand=casio", Assert.Single(w.Links!));
     }
 
     /// <summary>Ошибка категории — обычное PriceApiException.</summary>

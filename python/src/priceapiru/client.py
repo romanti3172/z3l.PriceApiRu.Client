@@ -87,8 +87,9 @@ class Table:
 class ApiWarning:
     """Предупреждение в обычном ответе: запрос выполнен, но не совсем как просили. Коды — в :class:`WarningCode`."""
 
-    code: str = ""  # city_not_supported, city_not_available
+    code: str = ""  # city_not_supported, city_not_available, brand_page
     message: Optional[str] = None
+    links: Optional[List[str]] = None  # у brand_page — ссылки на категории бренда (их товары — через category()); иначе None
 
 
 class WarningCode:
@@ -98,6 +99,9 @@ class WarningCode:
     CITY_NOT_SUPPORTED = "city_not_supported"
     # сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию
     CITY_NOT_AVAILABLE = "city_not_available"
+    # поиск (dns-shop.ru): запрос — название бренда, и магазин показал страницу бренда вместо поиска; товары — те немногие,
+    # что на этой странице, а ApiWarning.links — ссылки на категории бренда (спросите их через category())
+    BRAND_PAGE = "brand_page"
 
 
 def _warnings(data: dict) -> Optional[List[ApiWarning]]:
@@ -113,6 +117,7 @@ class Stock:
     ON_ORDER = "on_order"  # под заказ или предзаказ
     IN_TRANSIT = "in_transit"  # в пути в магазин
     OFFLINE_ONLY = "offline_only"  # только в магазинах сети, не онлайн
+    RESERVED = "reserved"  # единственный экземпляр (ресейл) зарезервирован или снят продавцом на время: не продан, может вернуться
     OUT_OF_STOCK = "out_of_stock"  # нет в наличии
     UNKNOWN = "unknown"  # страница не сообщает
 
@@ -192,7 +197,7 @@ class Price:
     price: Optional[float] = None  # None, если товара нет и цена не показана
     old_price: Optional[float] = None  # зачёркнутая цена до скидки
     currency: Optional[str] = None  # код ISO 4217: RUB, KZT...
-    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (см. Stock)
+    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, reserved, out_of_stock, unknown (см. Stock)
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе; None на сайте самого магазина или если страница не сообщает
     source: Optional[str] = None  # откуда цена: jsonld, microdata, meta, site, vision
@@ -206,7 +211,6 @@ class Price:
     # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
     warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None  # когда загружена страница, ISO 8601, UTC
-    cached: bool = False  # ответ из сохранённой загрузки
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)  # исходный JSON
 
     @classmethod
@@ -247,7 +251,6 @@ class DetailsResult:
     # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
     warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
-    cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -271,7 +274,7 @@ class Product:
     price: Optional[float] = None  # None, если цены нет (см. price_error) или товара нет в наличии
     old_price: Optional[float] = None
     currency: Optional[str] = None
-    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, out_of_stock, unknown (см. Stock)
+    stock: str = Stock.UNKNOWN  # in_stock, on_order, in_transit, offline_only, reserved, out_of_stock, unknown (см. Stock)
     title: Optional[str] = None
     seller: Optional[str] = None  # продавец на маркетплейсе
     source: Optional[str] = None  # откуда цена; None, если цены нет
@@ -286,7 +289,6 @@ class Product:
     # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
     warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
-    cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -317,7 +319,6 @@ class PricesItem:
     warnings: Optional[List[ApiWarning]] = None  # предупреждения по этой ссылке (city_not_supported, city_not_available)
     error: Optional[ErrorInfo] = None
     checked_at: Optional[str] = None
-    cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @property
@@ -361,10 +362,10 @@ class SearchResult:
     total: Optional[int] = None  # сколько всего товаров нашёл сайт
     items: List[SearchItem] = field(default_factory=list)
     cost: int = 0  # сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше с применённым городом
-    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); None, если их нет
+    # предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available) или что
+    # вместо поиска показана страница бренда (brand_page, ссылки на категории бренда — в links); None, если их нет
     warnings: Optional[List[ApiWarning]] = None
     checked_at: Optional[str] = None
-    cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
@@ -389,7 +390,6 @@ class CategoryResult:
     cost: int = 0  # 1 запрос за каждые 10 товаров страницы, вдвое больше с применённым городом
     warnings: Optional[List[ApiWarning]] = None  # предупреждения (city_not_supported, city_not_available); None, если их нет
     checked_at: Optional[str] = None
-    cached: bool = False
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod

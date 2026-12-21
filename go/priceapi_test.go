@@ -21,7 +21,7 @@ const testURL = "https://shop.example.ru/product/1"
 var priceJSON = map[string]any{
 	"url": testURL, "price": 12990.0, "old_price": 15990, "currency": "RUB", "stock": "in_stock",
 	"title": "Phone", "seller": "Acme Store",
-	"source": "jsonld", "city": nil, "checked_at": "2026-10-31T20:15:04Z", "cached": false,
+	"source": "jsonld", "city": nil, "checked_at": "2026-10-31T20:15:04Z",
 }
 
 // answer — поддельный ответ сервера.
@@ -176,7 +176,7 @@ func TestNoPriceIsAnAnswerWithPriceError(t *testing.T) {
 // TestPageNotLoadedIsAnError проверяет: страница не загрузилась — *Error 422 с заголовком страницы.
 func TestPageNotLoadedIsAnError(t *testing.T) {
 	f := newFake(t)
-	f.add(422, map[string]any{"url": testURL, "cached": false,
+	f.add(422, map[string]any{"url": testURL,
 		"error": map[string]any{"code": "invalid_page", "message": "Bot protection", "page_title": "Just a moment..."}}, 0)
 	_, err := f.client(0).Price(context.Background(), testURL, nil)
 	e, ok := AsError(err)
@@ -188,9 +188,19 @@ func TestPageNotLoadedIsAnError(t *testing.T) {
 // TestPriceWithAPriceHasNoPriceError проверяет: ответ с ценой — без PriceError.
 func TestPriceWithAPriceHasNoPriceError(t *testing.T) {
 	f := newFake(t)
-	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone", "cached": false}, 0)
+	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone"}, 0)
 	p, err := f.client(0).Price(context.Background(), testURL, nil)
 	if err != nil || p.PriceError != nil {
+		t.Fatalf("%v %#v", err, p)
+	}
+}
+
+// TestPriceReadsReservedStock проверяет: наличие reserved — единственный экземпляр зарезервирован.
+func TestPriceReadsReservedStock(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "reserved", "title": "Bag"}, 0)
+	p, err := f.client(0).Price(context.Background(), testURL, nil)
+	if err != nil || p.Stock != StockReserved {
 		t.Fatalf("%v %#v", err, p)
 	}
 }
@@ -207,7 +217,7 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 				"specs": []any{map[string]any{"name": "Масса, кг", "value": "8.7"}}}},
 			"offers": []any{map[string]any{"url": testURL + "?seller=2", "seller": "Other", "current": false, "price": 2100,
 				"old_price": nil, "stock": "in_stock", "quantity": nil}}},
-		"city": "moscow", "checked_at": "2026-12-20T10:00:00Z", "cached": true}, 0)
+		"city": "moscow", "checked_at": "2026-12-20T10:00:00Z"}, 0)
 	d, err := f.client(0).Details(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +225,7 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 	if len(f.requests) != 1 || f.requests[0].path != "/v1/details" {
 		t.Fatalf("requests %+v", f.requests)
 	}
-	if *d.Title != "Dress" || *d.Seller != "Shop" || *d.Details.Brand != "Acme" || d.Details.Tables[0].Rows[0][1] != "M" || !d.Cached ||
+	if *d.Title != "Dress" || *d.Seller != "Shop" || *d.Details.Brand != "Acme" || d.Details.Tables[0].Rows[0][1] != "M" ||
 		*d.Details.Rating != 4.7 || *d.Details.Reviews != 55 {
 		t.Fatalf("fields %+v", d)
 	}
@@ -233,7 +243,7 @@ func TestDetailsReadsVariantsAndOffers(t *testing.T) {
 func TestNoDetailsIsAnAnswerWithoutDetails(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "currency": "RUB", "title": "Phone", "seller": nil, "details": nil,
-		"error": map[string]any{"code": "no_details", "message": "No description"}, "cached": false}, 0)
+		"error": map[string]any{"code": "no_details", "message": "No description"}}, 0)
 	d, err := f.client(0).Details(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +258,7 @@ func TestNoDetailsKeepsWhatWasFound(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "currency": nil, "title": "Phone", "seller": nil,
 		"details": map[string]any{"image": nil, "sku": "A-1", "categories": []any{"Phones"}, "specs": nil},
-		"error":   map[string]any{"code": "no_details", "message": "No description"}, "cached": false}, 0)
+		"error":   map[string]any{"code": "no_details", "message": "No description"}}, 0)
 	d, err := f.client(0).Details(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -263,10 +273,10 @@ func TestNoDetailsKeepsWhatWasFound(t *testing.T) {
 func TestPriceReadsCostAndWarnings(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone",
-		"source": "site", "city": "spb", "cost": 2, "cached": false}, 0)
+		"source": "site", "city": "spb", "cost": 2}, 0)
 	f.add(200, map[string]any{"url": testURL, "price": 100, "currency": "RUB", "stock": "in_stock", "title": "Phone",
 		"source": "site", "city": nil, "cost": 1,
-		"warnings": []any{map[string]any{"code": "city_not_supported", "message": "The city parameter is not supported"}}, "cached": false}, 0)
+		"warnings": []any{map[string]any{"code": "city_not_supported", "message": "The city parameter is not supported"}}}, 0)
 	c := f.client(0)
 	spb, err := c.Price(context.Background(), testURL, &PriceOptions{City: "spb"})
 	if err != nil {
@@ -292,7 +302,7 @@ func TestDetailsSpecsReadKeyNumberAndCode(t *testing.T) {
 			map[string]any{"name": "Пробег", "value": "64 300 км", "key": "mileage", "number": 64300},
 			map[string]any{"name": "Коробка", "value": "автоматическая", "key": "transmission", "code": "at"},
 			map[string]any{"name": "Цвет", "value": "белый"}}},
-		"city": nil, "cost": 1, "cached": false}, 0)
+		"city": nil, "cost": 1}, 0)
 	d, err := f.client(0).Details(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +318,7 @@ func TestDetailsSpecsReadKeyNumberAndCode(t *testing.T) {
 func TestProductWithoutPriceAndDetailsIsAnAnswer(t *testing.T) {
 	f := newFake(t)
 	f.add(422, map[string]any{"url": testURL, "price": nil, "currency": nil, "stock": "on_order", "title": "Fan", "seller": nil,
-		"details": nil, "error": map[string]any{"code": "no_price", "message": "Price on request"}, "cached": false}, 0)
+		"details": nil, "error": map[string]any{"code": "no_price", "message": "Price on request"}}, 0)
 	p, err := f.client(0).Product(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +334,7 @@ func TestProductWithoutAPriceHasPriceError(t *testing.T) {
 	f.add(200, map[string]any{"url": testURL, "price": nil, "old_price": nil, "currency": nil, "stock": "unknown", "title": "Machine",
 		"seller": nil, "details": map[string]any{"brand": "Acme", "specs": []any{map[string]any{"name": "Power", "value": "5 kW"}}},
 		"source": nil, "price_error": map[string]any{"code": "no_price", "message": "Price on request"},
-		"checked_at": "2026-12-20T10:00:00Z", "cached": false}, 0)
+		"checked_at": "2026-12-20T10:00:00Z"}, 0)
 	p, err := f.client(0).Product(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +349,7 @@ func TestProductWithoutAPriceHasPriceError(t *testing.T) {
 func TestProductReadsPriceAndDetails(t *testing.T) {
 	f := newFake(t)
 	f.add(200, map[string]any{"url": testURL, "price": 12990, "old_price": nil, "currency": "RUB", "stock": "in_transit", "title": "Phone",
-		"seller": "Shop", "details": map[string]any{"brand": "Acme"}, "source": "site", "price_error": nil, "cached": false}, 0)
+		"seller": "Shop", "details": map[string]any{"brand": "Acme"}, "source": "site", "price_error": nil}, 0)
 	p, err := f.client(0).Product(context.Background(), testURL, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -458,7 +468,7 @@ func TestPricesAreSentBy100(t *testing.T) {
 func TestSearchWaitsForPending(t *testing.T) {
 	f := newFake(t)
 	f.add(202, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "status": "pending", "retry_after": 5}, 5)
-	f.add(200, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2, "cached": false,
+	f.add(200, map[string]any{"site": "wildberries.ru", "query": "ноутбук", "page": 1, "total": 1000, "cost": 2,
 		"warnings": []any{map[string]any{"code": "city_not_available", "message": "m"}},
 		"items":    []any{map[string]any{"url": "https://www.wildberries.ru/catalog/1/detail.aspx", "title": "Laptop", "price": 50000}}}, 0)
 	r, err := f.client(0).Search(context.Background(), "wildberries.ru", "ноутбук", nil)
@@ -468,6 +478,22 @@ func TestSearchWaitsForPending(t *testing.T) {
 	if *r.Total != 1000 || *r.Items[0].Price != 50000 || len(f.requests) != 2 || f.requests[0].body["query"] != "ноутбук" ||
 		r.Cost != 2 || r.Warnings[0].Code != WarningCityNotAvailable {
 		t.Fatalf("search %+v", r)
+	}
+}
+
+// TestSearchReadsBrandPageWarningLinks проверяет: поиск по названию бренда — предупреждение brand_page со ссылками.
+func TestSearchReadsBrandPageWarningLinks(t *testing.T) {
+	f := newFake(t)
+	f.add(200, map[string]any{"site": "dns-shop.ru", "query": "casio", "page": 1, "total": 3, "cost": 1,
+		"warnings": []any{map[string]any{"code": "brand_page", "message": "m", "links": []any{"https://www.dns-shop.ru/catalog/x/y/?brand=casio"}}},
+		"items":    []any{map[string]any{"url": "https://www.dns-shop.ru/product/1/", "title": "Watch", "price": 5000}}}, 0)
+	r, err := f.client(0).Search(context.Background(), "dns-shop.ru", "casio", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Warnings) != 1 || r.Warnings[0].Code != WarningBrandPage ||
+		!reflect.DeepEqual(r.Warnings[0].Links, []string{"https://www.dns-shop.ru/catalog/x/y/?brand=casio"}) {
+		t.Fatalf("warnings %+v", r.Warnings)
 	}
 }
 

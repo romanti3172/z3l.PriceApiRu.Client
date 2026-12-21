@@ -15,7 +15,7 @@ public sealed class PriceResult
     [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
     /// <summary>Код валюты ISO 4217 (RUB, KZT, USD...); null, если магазин её не указал.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
+    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), reserved (единственный экземпляр зарезервирован или снят продавцом на время, может вернуться в продажу), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
     [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
     /// <summary>Название товара.</summary>
     [JsonPropertyName("title")] public string? Title { get; set; }
@@ -39,8 +39,6 @@ public sealed class PriceResult
     [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 }
 
 /// <summary>Описание товара по ссылке: ответ /v1/details (та же загрузка страницы, что и для цены).</summary>
@@ -73,8 +71,6 @@ public sealed class DetailsResult
     [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 }
 
 /// <summary>
@@ -91,7 +87,7 @@ public sealed class ProductResult
     [JsonPropertyName("old_price")] public decimal? OldPrice { get; set; }
     /// <summary>Код валюты ISO 4217; null, если магазин её не указал.</summary>
     [JsonPropertyName("currency")] public string? Currency { get; set; }
-    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
+    /// <summary>Наличие: in_stock (можно купить), on_order (под заказ, предзаказ), in_transit (в пути), offline_only (только в магазинах сети, не онлайн), reserved (единственный экземпляр зарезервирован или снят продавцом на время, может вернуться в продажу), out_of_stock (нет), unknown (страница не сообщает); константы — в <see cref="StockStates"/>.</summary>
     [JsonPropertyName("stock")] public string Stock { get; set; } = StockStates.Unknown;
     /// <summary>Название товара.</summary>
     [JsonPropertyName("title")] public string? Title { get; set; }
@@ -114,8 +110,6 @@ public sealed class ProductResult
     [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ взят из сохранённой загрузки не старше max_age.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 }
 
 /// <summary>Значения поля stock.</summary>
@@ -129,6 +123,8 @@ public static class StockStates
     public const string InTransit = "in_transit";
     /// <summary>Только в магазинах сети, не онлайн.</summary>
     public const string OfflineOnly = "offline_only";
+    /// <summary>Единственный экземпляр (ресейл, например OSKELLY) зарезервирован в заказе или снят продавцом на время: не продан, может вернуться в продажу.</summary>
+    public const string Reserved = "reserved";
     /// <summary>Нет в наличии.</summary>
     public const string OutOfStock = "out_of_stock";
     /// <summary>Страница не сообщает.</summary>
@@ -269,8 +265,6 @@ public sealed class PricesItem
     [JsonPropertyName("error")] public ApiErrorInfo? Error { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ из сохранённой загрузки.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 
     /// <summary>Есть ответ с ценой или «нет в наличии» (статус ok).</summary>
     [JsonIgnore] public bool IsOk => Status == "ok";
@@ -292,10 +286,12 @@ public sealed class ApiErrorInfo
 /// </summary>
 public sealed class ApiWarning
 {
-    /// <summary>Код: city_not_supported, city_not_available.</summary>
+    /// <summary>Код: city_not_supported, city_not_available, brand_page.</summary>
     [JsonPropertyName("code")] public string Code { get; set; } = "";
     /// <summary>Текст предупреждения.</summary>
     [JsonPropertyName("message")] public string? Message { get; set; }
+    /// <summary>У brand_page — ссылки на категории бренда (их товары — через /v1/category); у остальных кодов null.</summary>
+    [JsonPropertyName("links")] public List<string>? Links { get; set; }
 }
 
 /// <summary>Коды предупреждений (<see cref="ApiWarning.Code"/>).</summary>
@@ -305,6 +301,11 @@ public static class WarningCodes
     public const string CityNotSupported = "city_not_supported";
     /// <summary>Сайт цену по городу знает, но не для этого города: цена — для города сайта по умолчанию.</summary>
     public const string CityNotAvailable = "city_not_available";
+    /// <summary>
+    /// Поиск (dns-shop.ru): запрос — название бренда, и магазин показал страницу бренда вместо поиска; товары — те немногие,
+    /// что на этой странице, а <see cref="ApiWarning.Links"/> — ссылки на категории бренда (спросите их через /v1/category).
+    /// </summary>
+    public const string BrandPage = "brand_page";
 }
 
 /// <summary>Товар на странице результатов поиска или категории.</summary>
@@ -349,12 +350,10 @@ public sealed class SearchResult
     [JsonPropertyName("items")] public List<SearchItem> Items { get; set; } = new();
     /// <summary>Сколько запросов лимита занял ответ: 1 за каждые 10 товаров страницы, вдвое больше, если применён город.</summary>
     [JsonPropertyName("cost")] public int Cost { get; set; }
-    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available); null, если их нет.</summary>
+    /// <summary>Предупреждения, например что город к этому сайту не применить (city_not_supported, city_not_available) или что вместо поиска магазин показал страницу бренда (brand_page, со ссылками на категории бренда в Links); null, если их нет.</summary>
     [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ из сохранённой загрузки.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 }
 
 /// <summary>Страница товаров категории: ответ /v1/category.</summary>
@@ -378,8 +377,6 @@ public sealed class CategoryResult
     [JsonPropertyName("warnings")] public List<ApiWarning>? Warnings { get; set; }
     /// <summary>Когда страница была загружена, UTC.</summary>
     [JsonPropertyName("checked_at")] public DateTimeOffset? CheckedAt { get; set; }
-    /// <summary>true — ответ из сохранённой загрузки.</summary>
-    [JsonPropertyName("cached")] public bool Cached { get; set; }
 }
 
 /// <summary>Где работают поиск и категории, ключи городов: ответ /v1/sites.</summary>
